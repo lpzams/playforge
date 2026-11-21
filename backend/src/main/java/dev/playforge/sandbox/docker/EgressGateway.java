@@ -35,7 +35,7 @@ public class EgressGateway {
     public static final String NETWORK = "playforge-sandbox";
     public static final String NAME = "playforge-egress";
     static final String LOG = "/tmp/egress.jsonl";
-    static final String LABEL = "playforge.egress";
+    public static final String LABEL = "playforge.egress";
     static final String CONFIG_LABEL = "playforge.egress.config";
     private static final String SCRIPT_TARGET = "/egress/egress.mjs";
     private static final ObjectMapper JSON = new ObjectMapper();

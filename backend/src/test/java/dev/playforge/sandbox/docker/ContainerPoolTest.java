@@ -30,6 +30,7 @@ class ContainerPoolTest {
         final List<String> calls = new CopyOnWriteArrayList<>();
 
         @Override public boolean available() { return available; }
+        @Override public boolean imageExists(String image) { return true; }
         @Override public String runDetached(DockerRunSpec spec) {
             calls.add("runDetached");
             return "c" + created.incrementAndGet();
