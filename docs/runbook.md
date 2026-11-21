@@ -58,6 +58,16 @@ curl -X POST localhost:8090/api/runs/<runId>/cancel     # 取消
   docker rm -f $(docker ps -aq --filter label=playforge.pool=app)
   ```
 
+## 一键启动和自检
+
+- **Windows**：`powershell -ExecutionPolicy Bypass -File scriptsstart.ps1`；**macOS / Linux / Git Bash**：`./scripts/start.sh`。会检查 Java ≥ 21、Node、Docker，缺镜像或前端就自动构建，然后用真实引擎启动后端。加 `-CheckOnly` / `--check` 只检查不构建。
+- 启动后打开 http://localhost:8090/setup ：每一项是否就绪、没就绪怎么补。`Codex 服务连通` / `Claude 服务连通` 显示 HTTP 451 时，是代理出口节点所在地区被拒绝，切换节点后点“重新检查”。
+- 本机 Maven 需要代理或私有镜像时，脚本直接用 `mvnw`，请通过 `MAVEN_ARGS` 环境变量传入 `-s <你的 settings.xml>`。
+
+## 评测
+
+见 [eval/README.md](../eval/README.md)。跑之前先看自检页全部通过；连续两条因同一引擎错误失败时，运行器会自动停下，避免浪费额度。
+
 ## 网络白名单
 
 沙箱容器在内部网络 `playforge-sandbox` 里，只能经网关容器 `playforge-egress` 访问白名单域名（决策 11）。后端启动后会自动创建网络和网关。
