@@ -30,6 +30,14 @@ public interface Sandbox extends AutoCloseable {
      */
     void exportDir(String relativePath, Path hostDir);
 
+    /**
+     * False once the sandbox is gone (its container died, e.g. Docker Desktop restarted). A failure in a dead sandbox
+     * says nothing about the step, so the run moves to a new sandbox instead of failing.
+     */
+    default boolean alive() {
+        return true;
+    }
+
     /** Outbound connections refused for this sandbox since {@code since}; none when nothing filters its network. */
     default List<BlockedRequest> blockedSince(Instant since) {
         return List.of();

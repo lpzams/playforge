@@ -26,6 +26,7 @@ export function failureReason(run, events) {
   const err = run.error ?? '';
   if (err === 'run timeout') return '整体超时';
   if (err.startsWith('internal error')) return '平台内部错误';
+  if (err.startsWith('sandbox lost')) return '沙箱容器反复失效';
   const step = /^(\w+) step failed/.exec(err);
   if (step) return `${step[1]} 步骤出错`;
   if (err.startsWith('playtest still failing')) {

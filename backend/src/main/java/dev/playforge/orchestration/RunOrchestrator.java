@@ -37,6 +37,7 @@ import dev.playforge.run.StepTrigger;
 import dev.playforge.run.StepType;
 import dev.playforge.sandbox.BlockedRequest;
 import dev.playforge.sandbox.Sandbox;
+import dev.playforge.sandbox.SandboxLostException;
 import dev.playforge.sandbox.SandboxProvider;
 import dev.playforge.workspace.GitWorkspace;
 import jakarta.annotation.PreDestroy;
@@ -70,6 +71,8 @@ import java.util.concurrent.TimeoutException;
 public class RunOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(RunOrchestrator.class);
+    /** New sandboxes a run may move to after its container died, before it gives up. */
+    static final int MAX_SANDBOX_REPLACEMENTS = 2;
     private static final String SYSTEM = "system";
 
     private final RunStore store;
@@ -122,9 +125,28 @@ public class RunOrchestrator {
             if (!resumed) store.markRunStarted(runId, base);
             events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base));
 
-            try (Sandbox sandbox = sandboxes.acquire(run.getProjectId())) {
-                sandbox.syncIn(hostDir);
-                loop(new Ctx(run, base, hostDir, git, sandbox, cancel, Instant.now()));
+            Instant execStart = Instant.now();
+            for (int replacements = 0; ; replacements++) {
+                try (Sandbox sandbox = sandboxes.acquire(run.getProjectId())) {
+                    try {
+                        sandbox.syncIn(hostDir);
+                    } catch (RuntimeException e) {
+                        if (!sandbox.alive()) throw new SandboxLostException("died before the run could start", e);
+                        throw e;
+                    }
+                    loop(new Ctx(run, base, hostDir, git, sandbox, cancel, execStart));
+                    break;
+                } catch (SandboxLostException e) {
+                    // The container died under us (e.g. Docker Desktop restarted). Steps are on record, so a new
+                    // sandbox picks up at the interrupted step: the planner resumes the step that is still RUNNING.
+                    if (replacements >= MAX_SANDBOX_REPLACEMENTS) {
+                        finish(runId, RunStatus.FAILED, "sandbox lost " + (replacements + 1) + " times: " + e.getMessage(), null);
+                        return;
+                    }
+                    log.warn("run {}: sandbox lost ({}); continuing in a new one", runId, e.getMessage());
+                    events.publish(runId, RunEventType.LOG, SYSTEM, mapOf("message",
+                            "沙箱容器意外退出，换一个新容器从当前步骤继续（第 " + (replacements + 1) + " 次）"));
+                }
             }
         } catch (CancelledException e) {
             if (cancel.isShutdown()) {
@@ -174,7 +196,11 @@ public class RunOrchestrator {
                             mapOf("stepId", step.getId(), "status", StepStatus.FAILED, "error", "cancelled"));
                 }
                 throw e;
+            } catch (SandboxLostException e) {
+                throw e;
             } catch (EngineException | RuntimeException e) {
+                // A failure in a dead sandbox says nothing about the step: leave it RUNNING and move to a new sandbox.
+                if (!ctx.sandbox().alive()) throw new SandboxLostException(step.getType() + " step lost its sandbox", e);
                 store.failStep(step.getId(), e.getMessage());
                 events.publish(runId, RunEventType.STEP_FINISHED, SYSTEM,
                         mapOf("stepId", step.getId(), "status", StepStatus.FAILED, "error", e.getMessage()));
@@ -423,6 +449,8 @@ public class RunOrchestrator {
                 return guarded(ctx, engine.name(),
                         t -> engine.run(req, ctx.sandbox(), (type, payload) -> events.publish(runId, type, engine.name(), redactor.redact(payload)), t));
             } catch (EngineException e) {
+                // Retrying in a dead container only burns the backoff: let the run move to a new sandbox now.
+                if (!ctx.sandbox().alive()) throw new SandboxLostException(engine.name() + " call lost its sandbox", e);
                 if (!e.retryable() || attempt > o.maxEngineRetries()) throw e;
                 Duration delay = e.retryAfter().orElse(o.retryBaseDelay().multipliedBy(1L << (attempt - 1)));
                 events.publish(runId, RunEventType.RETRY_SCHEDULED, engine.name(),

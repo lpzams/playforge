@@ -72,6 +72,11 @@ public class DockerSandbox implements Sandbox {
     }
 
     @Override
+    public boolean alive() {
+        return ops.healthy(containerId);
+    }
+
+    @Override
     public Path workdir() {
         throw new UnsupportedOperationException("docker sandbox has no host working directory; use exec");
     }

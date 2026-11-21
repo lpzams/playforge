@@ -67,6 +67,7 @@ test('failure reasons are grouped into a few readable kinds', () => {
   assert.equal(failureReason({ status: 'FAILED', error: 'CODE step failed: rate limited' }, []), 'CODE 步骤出错');
   assert.equal(failureReason({ status: 'FAILED', error: 'internal error: boom' }, []), '平台内部错误');
   assert.equal(failureReason({ status: 'CANCELLED', error: null }, []), '已取消');
+  assert.equal(failureReason({ status: 'FAILED', error: 'sandbox lost 3 times: CODE step lost its sandbox' }, []), '沙箱容器反复失效');
   assert.equal(failureReason({ status: 'FAILED', error: 'playtest still failing after 2 fix attempts' },
     [playtest(false, null)]), '试玩修复后仍未通过：按键 left');
   assert.equal(failureReason({ status: 'SUCCEEDED', error: null }, []), null);
