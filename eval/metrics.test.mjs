@@ -1,7 +1,7 @@
 // Run: node --test eval/metrics.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeRun, aggregate, failureReason, renderMarkdown } from './metrics.mjs';
+import { summarizeRun, aggregate, failureReason, renderMarkdown, outage } from './metrics.mjs';
 
 const T0 = Date.parse('2026-11-21T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -97,6 +97,15 @@ test('aggregate: rates, timing, AI catches, failure kinds, per genre and level',
   assert.deepEqual(a.byGenre['射击'], { total: 2, succeeded: 1 });
   assert.deepEqual(a.byLevel[3], { total: 2, succeeded: 1 });
   assert.equal(a.meanFun, 3);
+});
+
+test('two runs in a row failing on the same engine step stop the batch (outage, not the games)', () => {
+  assert.equal(outage(['REVIEW 步骤出错', 'REVIEW 步骤出错']), 'REVIEW 步骤出错');
+  assert.equal(outage([null, 'REVIEW 步骤出错']), null);
+  assert.equal(outage(['REVIEW 步骤出错', null, 'REVIEW 步骤出错']), null);
+  assert.equal(outage(['试玩修复后仍未通过：按键 left', '试玩修复后仍未通过：按键 left']), null); // a game problem
+  assert.equal(outage(['平台内部错误', '平台内部错误']), '平台内部错误');
+  assert.equal(outage(['CODE 步骤出错']), null);
 });
 
 test('the markdown report states the headline numbers', () => {

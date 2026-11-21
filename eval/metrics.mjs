@@ -37,6 +37,16 @@ export function failureReason(run, events) {
   return err ? err.slice(0, 40) : '未知原因';
 }
 
+/**
+ * The shared reason when the last two finished runs failed the same way outside the game itself (an engine step
+ * erroring, the platform crashing, sandboxes dying): an outage, so further runs would only burn quota. Else null.
+ */
+export function outage(recentFailures) {
+  const [a, b] = recentFailures.slice(-2);
+  if (!a || a !== b) return null;
+  return /步骤出错$|^平台内部错误$|^沙箱容器反复失效$/.test(a) ? a : null;
+}
+
 /** One evaluated prompt: its run (RunView) and the run's event log. */
 export function summarizeRun(meta, run, events) {
   const steps = run.steps ?? [];

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { summarizeRun, aggregate, renderMarkdown } from './metrics.mjs';
+import { summarizeRun, aggregate, renderMarkdown, outage } from './metrics.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) =>
@@ -109,15 +109,26 @@ function report() {
 
 if (!args['report-only']) {
   const queue = [...prompts];
+  const failures = []; // failure reason (or null) of each run as it finishes, in finishing order
+  let stopped = null;
   await Promise.all(Array.from({ length: Math.max(1, concurrency) }, async () => {
-    while (queue.length) {
+    while (queue.length && !stopped) {
       const p = queue.shift();
       try {
         await evaluate(p);
+        const d = load(p.id);
+        if (d?.run && TERMINAL.has(d.run.status) && d.events) {
+          failures.push(summarizeRun(d.meta, d.run, d.events).failure);
+          stopped ??= outage(failures);
+        }
       } catch (e) {
         log(p.id, `出错：${e.message}（重新运行本脚本会从这里继续）`);
       }
     }
   }));
+  if (stopped) {
+    console.log(`\n连续两条都因"${stopped}"失败，像是引擎或平台出了故障，不是游戏本身的问题：已停止启动新的条目，避免白白消耗额度。` +
+      '排除故障后，删掉这些失败条目的结果文件再运行同一命令即可接着跑。');
+  }
 }
 report();
