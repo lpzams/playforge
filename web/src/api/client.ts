@@ -1,4 +1,4 @@
-import type { Created, ProjectView, RunStatus, RunView } from './types';
+import type { Created, ProjectView, RunStatus, RunView, SetupView } from './types';
 import type { MarkupPayload } from '../markup/markup';
 
 export class ApiError extends Error {
@@ -38,6 +38,7 @@ export const api = {
   markupImageUrl: (runId: number) => `/api/runs/${runId}/markup.png`,
   getRun: (runId: number) => request<RunView>('GET', `/api/runs/${runId}`),
   cancelRun: (runId: number) => request<void>('POST', `/api/runs/${runId}/cancel`),
+  getSetup: () => request<SetupView>('GET', '/api/setup'),
 };
 
 export const isActive = (s: RunStatus) => s === 'QUEUED' || s === 'RUNNING';
