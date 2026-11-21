@@ -51,3 +51,17 @@ export interface RunEvent {
   source: string;
   payload: Record<string, unknown>;
 }
+
+/** One environment check from GET /api/setup. fix is a human instruction or command, null when ok. */
+export interface SetupCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  fix: string | null;
+}
+
+export interface SetupView {
+  ready: boolean;
+  checks: SetupCheck[];
+}

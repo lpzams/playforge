@@ -25,6 +25,15 @@ describe('api client', () => {
     expect(JSON.parse(init.body)).toEqual({ prompt: '躲陨石' });
   });
 
+  it('getSetup reads the setup report', async () => {
+    const body = { ready: true, checks: [{ id: 'workspace', label: '工作区', ok: true, detail: 'ok', fix: null }] };
+    const fetchMock = respond(200, body);
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await api.getSetup()).toEqual(body);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/setup');
+  });
+
   it('error body becomes ApiError', async () => {
     vi.stubGlobal('fetch', respond(409, { error: 'project x already has an active run' }));
 

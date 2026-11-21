@@ -101,6 +101,41 @@ describe('HomePage', () => {
     expect((w.find('textarea').element as HTMLTextAreaElement).value.length).toBeGreaterThan(5);
   });
 
+  it('setup banner shows how many checks are not ready and links to /setup', async () => {
+    stubApi([
+      ['GET', /^\/api\/projects$/, () => json([])],
+      ['GET', /^\/api\/setup$/, () => json({ ready: false, checks: [
+        { id: 'docker', label: 'Docker', ok: false, detail: 'x', fix: 'y' },
+        { id: 'image', label: '沙箱镜像', ok: false, detail: 'x', fix: 'y' },
+        { id: 'workspace', label: '工作区', ok: true, detail: 'x', fix: null },
+      ] })],
+    ]);
+    const { w } = await mountPage();
+
+    const banner = w.find('[data-test="setup-banner"]');
+    expect(banner.text()).toContain('还有 2 项没准备好');
+    expect(banner.find('a').attributes('href')).toBe('/setup');
+  });
+
+  it('setup banner is hidden when ready', async () => {
+    stubApi([
+      ['GET', /^\/api\/projects$/, () => json([])],
+      ['GET', /^\/api\/setup$/, () => json({ ready: true, checks: [] })],
+    ]);
+    const { w } = await mountPage();
+    expect(w.find('[data-test="setup-banner"]').exists()).toBe(false);
+  });
+
+  it('setup banner is hidden when the setup request fails', async () => {
+    stubApi([
+      ['GET', /^\/api\/projects$/, () => json([])],
+      ['GET', /^\/api\/setup$/, () => json({ error: 'down' }, 500)],
+    ]);
+    const { w } = await mountPage();
+    expect(w.find('[data-test="setup-banner"]').exists()).toBe(false);
+    expect(w.find('.error-text').exists()).toBe(false);
+  });
+
   it('shows the error from the API', async () => {
     stubApi([
       ['GET', /^\/api\/projects$/, () => json([])],

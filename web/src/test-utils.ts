@@ -6,7 +6,7 @@ export function testRouter() {
   const stub = { template: '<div />' };
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: stub }, { path: '/projects/:id', component: stub }],
+    routes: [{ path: '/', component: stub }, { path: '/projects/:id', component: stub }, { path: '/setup', component: stub }],
   });
   return router;
 }
