@@ -1,5 +1,6 @@
 package dev.playforge.setup;
 
+import dev.playforge.common.CancellationToken;
 import dev.playforge.config.PlayforgeProperties;
 import dev.playforge.process.ProcessRunner;
 import dev.playforge.sandbox.docker.CliDockerOps;
@@ -83,11 +84,24 @@ public class SetupChecker {
                 List<Spec> dependent = new ArrayList<>();
                 dependent.add(imageSpec());
                 if (sandbox.egressEnabled()) dependent.add(gatewaySpec());
+                List<Spec> reach = new ArrayList<>();
+                if (sandbox.egressEnabled()) {
+                    if (usesEngine("claude")) reach.add(reachSpec("claude-api", "Claude 服务连通", "api.anthropic.com", "/v1/models"));
+                    if (usesEngine("codex")) reach.add(reachSpec("codex-api", "Codex 服务连通", "chatgpt.com", "/backend-api/ps/mcp"));
+                }
                 if (d.ok()) {
                     List<Pending> pending = dependent.stream().map(s -> submit(exec, s)).toList();
-                    pending.forEach(p -> checks.add(await(p)));
+                    List<SetupReport.Check> done = pending.stream().map(this::await).toList();
+                    checks.addAll(done);
+                    boolean gatewayUp = done.stream().anyMatch(c -> c.id().equals("gateway") && c.ok());
+                    if (gatewayUp) {
+                        reach.stream().map(s -> submit(exec, s)).toList().forEach(p -> checks.add(await(p)));
+                    } else {
+                        reach.forEach(s -> checks.add(failed(s, "网关没在运行，无法检查连通性")));
+                    }
                 } else {
                     dependent.forEach(s -> checks.add(failed(s, "Docker 不可用，无法检查")));
+                    reach.forEach(s -> checks.add(failed(s, "Docker 不可用，无法检查")));
                 }
             }
             others.forEach(p -> checks.add(await(p)));
@@ -124,6 +138,30 @@ public class SetupChecker {
                 () -> docker.findRunning(Map.of(EgressGateway.LABEL, names.labelValue())).isEmpty()
                         ? new Outcome(false, "网关容器 " + names.container() + " 没在运行")
                         : new Outcome(true, "网关容器 " + names.container() + " 正在运行"));
+    }
+
+    /**
+     * Whether the model service answers from where sandboxes go out (the gateway), without credentials, so it costs
+     * no quota. Any HTTP answer counts as reachable except 451: the service refusing the network's exit region (what
+     * a proxy node in an unsupported region gets). The script has no double quotes: Windows mangles them in args.
+     */
+    private Spec reachSpec(String id, String label, String host, String path) {
+        String url = "https://" + host + path;
+        String script = "fetch('" + url + "',{signal:AbortSignal.timeout(4000)})"
+                + ".then(r=>console.log(r.status),e=>console.log('ERR '+((e.cause&&e.cause.code)||e.name)))";
+        return new Spec(id, label,
+                "检查代理 / VPN：模型服务会拒绝不受支持地区的出口 IP（HTTP 451），连不上时多半是代理没覆盖 Docker 的流量；"
+                        + "切换到受支持地区的节点后点「重新检查」",
+                () -> {
+                    List<String> out = new ArrayList<>();
+                    docker.exec(EgressGateway.Names.APP.container(), List.of("node", "-e", script), null,
+                            Duration.ofSeconds(5), new CancellationToken(), out::add);
+                    String answer = out.stream().map(String::trim).filter(l -> !l.isEmpty()).reduce((a, b) -> b).orElse("");
+                    if (answer.startsWith("ERR")) return new Outcome(false, "连不上 " + host + "（" + answer.substring(3).trim() + "）");
+                    if (answer.equals("451")) return new Outcome(false, host + " 拒绝了当前网络出口（HTTP 451，地区不受支持）");
+                    if (answer.matches("\\d{3}")) return new Outcome(true, "可以连到 " + host + "（HTTP " + answer + "）");
+                    return new Outcome(false, "检查 " + host + " 时没有得到结果");
+                });
     }
 
     private Spec claudeSpec() {

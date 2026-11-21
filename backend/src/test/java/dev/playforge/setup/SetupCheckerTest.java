@@ -31,6 +31,9 @@ class SetupCheckerTest {
         volatile boolean gateway = true;
         volatile Duration imageDelay = Duration.ZERO;
         volatile RuntimeException gatewayError;
+        /** What the reachability probe in the gateway prints, per host: an HTTP status or "ERR <code>". */
+        final Map<String, String> reach = new java.util.concurrent.ConcurrentHashMap<>(Map.of("api.anthropic.com", "401", "chatgpt.com", "405"));
+        final List<List<String>> execs = new java.util.concurrent.CopyOnWriteArrayList<>();
         final List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override public boolean available() { return version != null; }
@@ -49,7 +52,10 @@ class SetupCheckerTest {
         }
         @Override public String runDetached(DockerRunSpec spec) { throw new UnsupportedOperationException(); }
         @Override public ExecResult exec(String id, List<String> cmd, byte[] stdin, Duration t, CancellationToken c, Consumer<String> out) {
-            throw new UnsupportedOperationException();
+            execs.add(cmd);
+            String script = String.join(" ", cmd);
+            reach.forEach((host, answer) -> { if (script.contains("https://" + host + "/")) out.accept(answer); });
+            return new ExecResult(0, "");
         }
         @Override public void copyIn(String id, Path hostDir) { throw new UnsupportedOperationException(); }
         @Override public void copyOut(String id, Path hostDir) { throw new UnsupportedOperationException(); }
@@ -109,7 +115,7 @@ class SetupCheckerTest {
     void allOkIsReady() {
         SetupReport r = real().check();
 
-        assertThat(ids(r)).containsExactly("docker", "image", "gateway", "claude", "codex", "workspace", "web");
+        assertThat(ids(r)).containsExactly("docker", "image", "gateway", "claude-api", "codex-api", "claude", "codex", "workspace", "web");
         assertThat(r.checks()).allSatisfy(c -> {
             assertThat(c.ok()).as(c.id() + ": " + c.detail()).isTrue();
             assertThat(c.fix()).isNull();
@@ -221,7 +227,9 @@ class SetupCheckerTest {
         assertThat(gw.ok()).isFalse();
         assertThat(gw.detail()).contains("boom");
         assertThat(gw.fix()).isNotBlank();
-        assertThat(r.checks()).filteredOn(c -> !c.id().equals("gateway")).allMatch(SetupReport.Check::ok);
+        // Reachability is probed from the gateway, so it can't be checked either; everything else is unaffected.
+        assertThat(r.checks()).filteredOn(c -> !List.of("gateway", "claude-api", "codex-api").contains(c.id()))
+                .allMatch(SetupReport.Check::ok);
     }
 
     @Test
@@ -257,5 +265,51 @@ class SetupCheckerTest {
         SetupReport.Check w = find(checker(bad).check(), "workspace");
         assertThat(w.ok()).isFalse();
         assertThat(w.detail()).contains(file.toString());
+    }
+
+    @Test
+    void aServiceThatRefusesTheNetworkRegionIsNotReady() {
+        // Today's outage: OpenAI answered 451 to the proxy's exit node, Codex retried and every review failed.
+        docker.reach.put("chatgpt.com", "451");
+        SetupReport r = real().check();
+
+        SetupReport.Check codex = find(r, "codex-api");
+        assertThat(codex.ok()).isFalse();
+        assertThat(codex.detail()).contains("451").contains("chatgpt.com");
+        assertThat(codex.fix()).contains("代理");
+        assertThat(find(r, "claude-api").ok()).isTrue();
+        assertThat(r.ready()).isFalse();
+    }
+
+    @Test
+    void anUnreachableServiceIsNotReady() {
+        docker.reach.put("api.anthropic.com", "ERR ECONNRESET");
+        SetupReport.Check claude = find(real().check(), "claude-api");
+        assertThat(claude.ok()).isFalse();
+        assertThat(claude.detail()).contains("ECONNRESET");
+    }
+
+    @Test
+    void reachabilityIsProbedFromTheGatewayWithoutQuotesOrCredentials() {
+        real().check();
+        assertThat(docker.execs).hasSize(2).allSatisfy(cmd -> {
+            assertThat(cmd).noneMatch(a -> a.contains("\""));
+            assertThat(String.join(" ", cmd)).doesNotContain(TOKEN);
+        });
+    }
+
+    @Test
+    void withoutAGatewayReachabilityIsNotChecked() {
+        docker.gateway = false;
+        SetupReport r = real().check();
+        assertThat(find(r, "codex-api").ok()).isFalse();
+        assertThat(find(r, "codex-api").detail()).contains("网关");
+        assertThat(docker.execs).isEmpty();
+    }
+
+    @Test
+    void reachabilityIsOnlyCheckedForEnginesInUse() {
+        var p = props("docker", "claude", "demo", true);
+        assertThat(ids(checker(p).check())).contains("claude-api").doesNotContain("codex-api");
     }
 }

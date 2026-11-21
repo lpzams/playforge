@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { SetupCheck, SetupView } from '../api/types';
 
 /** Display order fixed by the spec; unknown ids go last. */
-const ORDER = ['docker', 'image', 'gateway', 'claude', 'codex', 'workspace', 'web'];
+const ORDER = ['docker', 'image', 'gateway', 'claude-api', 'codex-api', 'claude', 'codex', 'workspace', 'web'];
 const rank = (id: string) => (ORDER.indexOf(id) + 1 || ORDER.length + 1);
 
 const setup = ref<SetupView | null>(null);
