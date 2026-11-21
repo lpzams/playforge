@@ -14,6 +14,14 @@ public interface DockerOps {
     /** True when the Docker daemon answers. */
     boolean available();
 
+    /** The daemon's version; null when it does not answer ("" when it answers but the version is unknown). */
+    default String serverVersion() {
+        return available() ? "" : null;
+    }
+
+    /** True when the image exists locally ({@code docker image inspect}). */
+    boolean imageExists(String image);
+
     /** Starts a detached container and returns its id. */
     String runDetached(DockerRunSpec spec);
 
