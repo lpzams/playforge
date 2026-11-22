@@ -23,4 +23,8 @@ public class Run {
     private Instant finishedAt;
     /** {@link Markup} as JSON; null for a plain text request. */
     private String markup;
+    /** GENERATE for rows written before P8-3 (column default). */
+    private RunKind kind;
+    /** RESTORE: the run whose version was put back. */
+    private Long restoredFrom;
 }

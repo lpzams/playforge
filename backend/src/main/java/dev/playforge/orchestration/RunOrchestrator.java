@@ -28,6 +28,7 @@ import dev.playforge.review.ReviewReport;
 import dev.playforge.process.ExecResult;
 import dev.playforge.run.Markup;
 import dev.playforge.run.MarkupImages;
+import dev.playforge.run.PreviewArchive;
 import dev.playforge.run.Run;
 import dev.playforge.run.RunStatus;
 import dev.playforge.run.RunStore;
@@ -85,6 +86,9 @@ public class RunOrchestrator {
     private final SecretRedactor redactor;
     private final RunPlanner planner;
     private final MarkupImages markupImages;
+    private final PreviewArchive archive;
+    /** Runs whose latest preview export failed (in this process); their build must not be archived. */
+    private final java.util.Set<Long> exportFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final ExecutorService watchdog = Executors.newVirtualThreadPerTaskExecutor();
 
     /** Outside /workspace so syncIn/syncOut (which mirror the project) never touch it. */
@@ -93,8 +97,9 @@ public class RunOrchestrator {
 
     public RunOrchestrator(RunStore store, RunEventPublisher events, EngineRegistry engines, SandboxProvider sandboxes,
                            Playtester playtester, PlayforgeProperties props, ObjectMapper json,
-                           SecretRedactor redactor, MarkupImages markupImages) {
+                           SecretRedactor redactor, MarkupImages markupImages, PreviewArchive archive) {
         this.markupImages = markupImages;
+        this.archive = archive;
         this.store = store;
         this.events = events;
         this.engines = engines;
@@ -168,6 +173,7 @@ public class RunOrchestrator {
             PlanDecision decision = planner.next(history);
             if (decision instanceof Finish f) {
                 String commit = f.status() == RunStatus.SUCCEEDED ? ctx.git().head().orElse(null) : null;
+                if (f.status() == RunStatus.SUCCEEDED) archivePreview(ctx);
                 finish(runId, f.status(), f.status() == RunStatus.SUCCEEDED ? null : f.reason(), commit);
                 return;
             }
@@ -431,10 +437,31 @@ public class RunOrchestrator {
         Path target = props.previewDir().resolve(ctx.run().getProjectId());
         try {
             ctx.sandbox().exportDir("dist", target);
+            exportFailed.remove(ctx.run().getId());
         } catch (RuntimeException e) {
+            exportFailed.add(ctx.run().getId());
             log.warn("run {}: preview export failed: {}", ctx.run().getId(), e.getMessage());
             events.publish(ctx.run().getId(), RunEventType.LOG, SYSTEM,
                     mapOf("message", "preview export failed: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * Keeps a copy of this version's build so it can be restored later. Best effort: failures are only logged.
+     * Skipped when this run's export failed: the live build is then an older version's.
+     */
+    private void archivePreview(Ctx ctx) {
+        Run run = ctx.run();
+        if (exportFailed.remove(run.getId())) {
+            log.warn("run {}: preview export failed, so there is no build to archive", run.getId());
+            return;
+        }
+        try {
+            if (!archive.archiveLive(run.getProjectId(), run.getId())) {
+                log.warn("run {}: no preview build to archive", run.getId());
+            }
+        } catch (RuntimeException e) {
+            log.warn("run {}: preview archive failed: {}", run.getId(), e.getMessage());
         }
     }
 
@@ -528,6 +555,7 @@ public class RunOrchestrator {
     }
 
     private void finish(long runId, RunStatus status, String reason, String commit) {
+        exportFailed.remove(runId);
         store.finishRun(runId, status, reason, commit);
         events.publish(runId, RunEventType.RUN_FINISHED, SYSTEM, mapOf("status", status, "reason", reason, "commit", commit));
     }
