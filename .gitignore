@@ -14,3 +14,4 @@ replay_pid*.log
 # Evaluation: raw per-run logs stay local; the summary and report are committed
 eval/results/**/*.json
 !eval/results/**/summary.json
+previews-versions/
