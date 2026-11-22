@@ -215,6 +215,8 @@ const publishing = ref(false);
 const published = ref<PublishResult | null>(null);
 const publishError = ref('');
 const copied = ref(false);
+/** One command per line: Windows PowerShell 5.1 can't run `a && b`. */
+const hintLines = computed(() => (published.value?.pushHint ?? '').split('\n'));
 
 async function publish() {
   publishing.value = true;
@@ -308,7 +310,11 @@ onUnmounted(() => {
           <div v-if="downloadOpen && selected" class="menu" role="menu" data-test="download-menu">
             <template v-if="downloadable">
               <a class="menu-item" role="menuitem" data-test="download-source" :href="api.sourceZipUrl(project.id, selected.id)" download @click="downloadOpen = false">下载源码（zip）</a>
-              <a class="menu-item" role="menuitem" data-test="download-game" :href="api.gameZipUrl(project.id, selected.id)" download @click="downloadOpen = false">下载可直接玩的版本（zip）</a>
+              <a v-if="!noArchive" class="menu-item" role="menuitem" data-test="download-game" :href="api.gameZipUrl(project.id, selected.id)" download @click="downloadOpen = false">下载可直接玩的版本（zip）</a>
+              <template v-else>
+                <span class="menu-item off" role="menuitem" aria-disabled="true" data-test="download-game">下载可直接玩的版本（zip）</span>
+                <span class="menu-note">{{ versionLabel(selected) }}没有留存构建产物，只能下载源码</span>
+              </template>
             </template>
             <template v-else>
               <span class="menu-item off" role="menuitem" aria-disabled="true" data-test="download-source">下载源码（zip）</span>
@@ -331,7 +337,7 @@ onUnmounted(() => {
       <button type="button" class="close" aria-label="关闭" data-test="publish-close" @click="published = null">×</button>
       <p>已加入作品展目录（showcase/site）。提交并推送后，GitHub Actions 会自动部署：</p>
       <div class="hint-row">
-        <code data-test="push-hint">{{ published.pushHint }}</code>
+        <code data-test="push-hint"><template v-for="(line, i) in hintLines" :key="i"><span data-test="push-hint-line">{{ line }}</span>{{ i < hintLines.length - 1 ? '\n' : '' }}</template></code>
         <button type="button" class="pill tonal copy" data-test="copy-hint" @click="copyHint">{{ copied ? '已复制' : '复制' }}</button>
       </div>
       <a v-if="published.siteUrl" class="site-link" data-test="site-link" :href="published.siteUrl" target="_blank" rel="noopener">打开作品展</a>
@@ -431,8 +437,8 @@ a.menu-item:hover { background: var(--surface); }
 .publish-card, .head-note { max-width: 1100px; margin: 16px auto 0; }
 .publish-card { position: relative; padding: 16px 52px 16px 20px; border-radius: var(--radius); background: var(--surface); font-size: 14px; color: var(--text-2); }
 .publish-card p { margin: 0 0 10px; }
-.hint-row { display: flex; align-items: center; gap: 10px; }
-.hint-row code { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg); font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--text); overflow-x: auto; white-space: nowrap; }
+.hint-row { display: flex; align-items: flex-start; gap: 10px; }
+.hint-row code { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg); font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.6; color: var(--text); overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .copy { height: 34px; padding: 0 16px; font-size: 13.5px; }
 .site-link { display: inline-block; margin-top: 10px; color: var(--accent); text-decoration: none; }
 .site-link:hover { text-decoration: underline; }

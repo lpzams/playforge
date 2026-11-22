@@ -233,7 +233,8 @@ export function failureKind(error: string | null | undefined): FailureKind {
   const err = error ?? '';
   if (err === 'run timeout') return 'timeout';
   if (err.startsWith('playtest still failing')) return 'playtest';
-  if (/^\w+ step failed/.test(err)) return 'step';
+  // Only the steps that call a model engine; PLAYTEST/COMMIT failing says nothing about the model service.
+  if (/^(CODE|FIX|REVIEW) step failed/.test(err)) return 'step';
   if (err.startsWith('sandbox lost')) return 'sandbox';
   return 'other';
 }

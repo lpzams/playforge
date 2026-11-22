@@ -310,7 +310,7 @@ describe('ProjectPage', () => {
     };
 
     it('links to the zips of the selected version', async () => {
-      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'SUCCEEDED')], true))]]);
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED', '躲陨石', { restorable: true }), run(6, 'SUCCEEDED')], true))]]);
       const w = await mountPage();
       expect(w.find('[data-test="download-menu"]').exists()).toBe(false);
       await openMenu(w);
@@ -322,6 +322,27 @@ describe('ProjectPage', () => {
       await openMenu(w);
       expect(w.find('[data-test="download-source"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/5/source.zip');
       expect(w.find('[data-test="download-game"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/5/game.zip');
+    });
+
+    it('greys out only the playable download for an old version without an archived build', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      await w.findAll('[data-test="run"]')[0].trigger('click');
+      await flushPromises();
+      await openMenu(w);
+      expect(w.find('[data-test="download-source"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/5/source.zip');
+      const game = w.find('[data-test="download-game"]');
+      expect(game.element.tagName).not.toBe('A');
+      expect(game.attributes('href')).toBeUndefined();
+      expect(game.attributes('aria-disabled')).toBe('true');
+      expect(game.classes()).toContain('off');
+      expect(w.find('[data-test="download-menu"]').text()).toContain('第 1 版没有留存构建产物');
+
+      // the live version is always downloadable
+      await w.findAll('[data-test="run"]')[1].trigger('click');
+      await flushPromises();
+      await openMenu(w);
+      expect(w.find('[data-test="download-game"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/6/game.zip');
     });
 
     it('is greyed out for a version that did not succeed', async () => {
@@ -352,7 +373,7 @@ describe('ProjectPage', () => {
 
   describe('adding to the showcase', () => {
     const publishBtn = (w: Awaited<ReturnType<typeof mountPage>>) => w.find('[data-test="publish"]');
-    const result = { added: true, slug: ID, pushHint: 'git add showcase/site && git commit -m "showcase: add 躲陨石" && git push', siteUrl: 'https://example.github.io/playforge/' };
+    const result = { added: true, slug: ID, pushHint: 'git add showcase/site\ngit commit -m "showcase: add 躲陨石"\ngit push', siteUrl: 'https://example.github.io/playforge/' };
 
     it('posts, then shows the push command, which can be copied, and the site link', async () => {
       const writeText = vi.fn(async () => {});
@@ -375,7 +396,10 @@ describe('ProjectPage', () => {
       await flushPromises();
       const card = w.find('[data-test="publish-result"]');
       expect(card.text()).toContain('已加入作品展目录（showcase/site）');
-      expect(card.find('[data-test="push-hint"]').text()).toBe(result.pushHint);
+      // one command per line (PowerShell 5.1 has no '&&'), shown as three lines
+      expect(card.findAll('[data-test="push-hint-line"]').map((l) => l.text()))
+        .toEqual(['git add showcase/site', 'git commit -m "showcase: add 躲陨石"', 'git push']);
+      expect(card.find('[data-test="push-hint"]').element.textContent).toBe(result.pushHint);
       expect(card.find('[data-test="site-link"]').attributes('href')).toBe(result.siteUrl);
 
       await card.find('[data-test="copy-hint"]').trigger('click');

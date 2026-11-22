@@ -203,6 +203,11 @@ describe('failure advice', () => {
     expect(failureKind('run timeout')).toBe('timeout');
     expect(failureKind('playtest still failing after 2 fix attempts')).toBe('playtest');
     expect(failureKind('CODE step failed: claude exited with code 1')).toBe('step');
+    expect(failureKind('FIX step failed: codex timed out')).toBe('step');
+    expect(failureKind('REVIEW step failed: rate limited')).toBe('step');
+    // not the model service: no advice rather than misleading advice
+    expect(failureKind('PLAYTEST step failed: chromium crashed')).toBe('other');
+    expect(failureKind('COMMIT step failed: git lock')).toBe('other');
     expect(failureKind('sandbox lost 3 times: container gone')).toBe('sandbox');
     expect(failureKind('internal error: NullPointerException')).toBe('other');
     expect(failureKind('')).toBe('other');
