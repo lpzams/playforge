@@ -20,6 +20,7 @@ import java.util.Optional;
 public class MarkupImages {
 
     public static final int MAX_BYTES = 4 * 1024 * 1024;
+    static final String TOO_LARGE = "标注截图太大（超过 4 MB），请缩小窗口后重新圈选";
     private static final String PREFIX = "data:image/png;base64,";
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
 
@@ -39,14 +40,14 @@ public class MarkupImages {
             throw new IllegalArgumentException("markup.image must be a data:image/png;base64 URL");
         }
         String b64 = dataUrl.substring(PREFIX.length());
-        if (b64.length() > (MAX_BYTES / 3 + 1) * 4) throw new IllegalArgumentException("markup.image is larger than 4 MB");
+        if (b64.length() > (MAX_BYTES / 3 + 1) * 4) throw new IllegalArgumentException(TOO_LARGE);
         byte[] bytes;
         try {
             bytes = Base64.getDecoder().decode(b64);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("markup.image is not valid base64");
         }
-        if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("markup.image is larger than 4 MB");
+        if (bytes.length > MAX_BYTES) throw new IllegalArgumentException(TOO_LARGE);
         if (bytes.length < PNG.length || !Arrays.equals(bytes, 0, PNG.length, PNG, 0, PNG.length)) {
             throw new IllegalArgumentException("markup.image is not a PNG");
         }

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.playforge.common.CancellationToken;
 import dev.playforge.config.PlayforgeProperties;
 import dev.playforge.process.ExecResult;
+import dev.playforge.process.ProcessRunner;
+import dev.playforge.showcase.ShowcaseProperties;
 import dev.playforge.sandbox.docker.DockerOps;
 import dev.playforge.sandbox.docker.DockerRunSpec;
 import org.junit.jupiter.api.BeforeEach;
@@ -295,7 +297,47 @@ class SetupCheckerTest {
         assertThat(docker.execs).hasSize(2).allSatisfy(cmd -> {
             assertThat(cmd).noneMatch(a -> a.contains("\""));
             assertThat(String.join(" ", cmd)).doesNotContain(TOKEN);
+            // well inside the 5 s check deadline (which also covers starting docker exec), so a hung connection
+            // reports the real reason instead of a timeout
+            assertThat(String.join(" ", cmd)).contains("AbortSignal.timeout(3000)");
         });
+    }
+
+    // ---- cached report ----
+
+    long countVersionCalls() {
+        return docker.calls.stream().filter("version"::equals).count();
+    }
+
+    @Test
+    void theReportIsCachedForThirtySeconds() {
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+
+        SetupReport first = checker.report(false);
+        now[0] += Duration.ofSeconds(29).toNanos();
+        assertThat(checker.report(false)).isSameAs(first);
+        assertThat(countVersionCalls()).isEqualTo(1);
+
+        now[0] += Duration.ofSeconds(2).toNanos();
+        assertThat(checker.report(false)).isNotSameAs(first);
+        assertThat(countVersionCalls()).isEqualTo(2);
+    }
+
+    @Test
+    void aFreshReportBypassesTheCacheAndRefreshesIt() {
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+
+        SetupReport first = checker.report(false);
+        docker.image = false;
+        SetupReport fresh = checker.report(true);
+
+        assertThat(fresh.ready()).isFalse();
+        assertThat(countVersionCalls()).isEqualTo(2);
+        assertThat(checker.report(false)).isSameAs(fresh).isNotSameAs(first);
     }
 
     @Test
@@ -311,5 +353,102 @@ class SetupCheckerTest {
     void reachabilityIsOnlyCheckedForEnginesInUse() {
         var p = props("docker", "claude", "demo", true);
         assertThat(ids(checker(p).check())).contains("claude-api").doesNotContain("codex-api");
+    }
+
+    // ---- node (for adding a game to the showcase) ----
+
+    final List<String> nodeCalls = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    ShowcaseProperties showcase(boolean enabled) throws Exception {
+        Path script = Files.createDirectories(tmp.resolve("repo/showcase")).resolve("export.mjs");
+        Files.writeString(script, "// export");
+        return new ShowcaseProperties(enabled, script.toString(), "C:/tools/node/node.exe", null);
+    }
+
+    SetupChecker withShowcase(ShowcaseProperties showcase, String nodeVersion) {
+        return new SetupChecker(props("docker", "claude", "codex", true), env::get, docker, Duration.ofMillis(500),
+                showcase, node -> {
+                    nodeCalls.add(node);
+                    return nodeVersion;
+                });
+    }
+
+    @Test
+    void nodeIsCheckedLastWhenTheShowcaseIsAvailable() throws Exception {
+        SetupReport r = withShowcase(showcase(true), "v22.11.0").check();
+
+        assertThat(ids(r)).containsExactly("docker", "image", "gateway", "claude-api", "codex-api", "claude", "codex",
+                "workspace", "web", "node");
+        SetupReport.Check node = find(r, "node");
+        assertThat(node.ok()).isTrue();
+        assertThat(node.label()).isNotBlank();
+        assertThat(node.detail()).contains("v22.11.0");
+        assertThat(node.fix()).isNull();
+        assertThat(r.ready()).isTrue();
+        assertThat(nodeCalls).containsExactly("C:/tools/node/node.exe");
+    }
+
+    @Test
+    void nodeThatDoesNotRunIsNotReadyAndSaysHowToFixIt() throws Exception {
+        SetupReport r = withShowcase(showcase(true), null).check();
+
+        SetupReport.Check node = find(r, "node");
+        assertThat(node.ok()).isFalse();
+        assertThat(node.detail()).contains("C:/tools/node/node.exe");
+        assertThat(node.fix()).isEqualTo(
+                "安装 Node.js 20+ 并确保后端进程的 PATH 里有 node，或在配置 playforge.showcase.node 指定 node 的完整路径");
+        assertThat(r.ready()).isFalse();
+    }
+
+    @Test
+    void nodeIsNotCheckedWhenTheShowcaseIsOff() throws Exception {
+        SetupReport r = withShowcase(showcase(false), null).check();
+        assertThat(ids(r)).doesNotContain("node");
+        assertThat(nodeCalls).isEmpty();
+    }
+
+    @Test
+    void nodeIsNotCheckedWithoutTheExportScript() {
+        ShowcaseProperties noScript = new ShowcaseProperties(true, tmp.resolve("nope/export.mjs").toString(), null, null);
+        SetupReport r = withShowcase(noScript, null).check();
+        assertThat(ids(r)).doesNotContain("node");
+        assertThat(nodeCalls).isEmpty();
+    }
+
+    @Test
+    void realNodeProbeRunsVersionWithAShortTimeoutAndNoQuotes() {
+        List<List<String>> cmds = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<Duration> timeouts = new java.util.concurrent.CopyOnWriteArrayList<>();
+        int[] exit = {0};
+        ProcessRunner fake = new ProcessRunner() {
+            @Override
+            public ExecResult run(List<String> cmd, Map<String, String> extraEnv, byte[] stdin, Duration timeout,
+                                  CancellationToken cancel, Consumer<String> out) {
+                cmds.add(cmd);
+                timeouts.add(timeout);
+                out.accept("v20.18.1");
+                return new ExecResult(exit[0], "");
+            }
+        };
+        var probe = SetupChecker.nodeVersion(fake);
+
+        assertThat(probe.apply("node")).isEqualTo("v20.18.1");
+        assertThat(cmds).containsExactly(List.of("node", "--version"));
+        assertThat(cmds.get(0)).noneMatch(a -> a.contains("\""));
+        assertThat(timeouts.get(0)).isLessThanOrEqualTo(Duration.ofSeconds(5));
+        exit[0] = 1;
+        assertThat(probe.apply("node")).isNull();
+    }
+
+    @Test
+    void realNodeProbeTreatsAMissingExecutableAsNotRunning() {
+        ProcessRunner fake = new ProcessRunner() {
+            @Override
+            public ExecResult run(List<String> cmd, Map<String, String> extraEnv, byte[] stdin, Duration timeout,
+                                  CancellationToken cancel, Consumer<String> out) {
+                throw new java.io.UncheckedIOException("cannot start " + cmd.get(0), new java.io.IOException("not found"));
+            }
+        };
+        assertThat(SetupChecker.nodeVersion(fake).apply("node")).isNull();
     }
 }

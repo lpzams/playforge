@@ -22,6 +22,8 @@ import java.util.NoSuchElementException;
 @RequestMapping("/api/runs")
 public class RunController {
 
+    static final String ALREADY_FINISHED = "这一版已经结束，不能取消";
+
     private final RunStore store;
     private final RunExecutor executor;
     private final MarkupImages images;
@@ -55,7 +57,7 @@ public class RunController {
     @PostMapping("/{runId}/cancel")
     public ResponseEntity<Void> cancel(@PathVariable long runId) {
         store.getRun(runId); // 404 if unknown
-        if (!executor.cancel(runId)) throw new ConflictException("run " + runId + " is already finished");
+        if (!executor.cancel(runId)) throw new ConflictException(ALREADY_FINISHED);
         return ResponseEntity.accepted().build();
     }
 }

@@ -114,17 +114,46 @@ public final class GitWorkspace implements AutoCloseable {
     /**
      * Makes a new commit on top of HEAD whose tree is {@code commit}'s: reset --hard to it (working tree and
      * index become that version, files added later are deleted), reset --soft back to the original HEAD, commit.
-     * History stays linear and nothing is lost. Returns the new commit.
+     * History stays linear and nothing is lost. Returns the new commit. If any step fails, HEAD, index and working
+     * tree are reset back to the original HEAD before the exception is rethrown.
      */
     public String restoreTree(String commit, String message) {
+        return restoreTree(commit, message, () -> { });
+    }
+
+    /** {@link #restoreTree(String, String)} with {@code betweenResets} run after the hard reset (a test seam). */
+    public String restoreTree(String commit, String message, Runnable betweenResets) {
         String original = head().orElseThrow(() -> new IllegalStateException("nothing to restore onto: no commits yet"));
         try {
             git.reset().setMode(ResetCommand.ResetType.HARD).setRef(commit).call();
+            betweenResets.run();
             git.reset().setMode(ResetCommand.ResetType.SOFT).setRef(original).call();
             return git.commit().setMessage(message).setAuthor(IDENT).setCommitter(IDENT).setSign(false).setNoVerify(true)
                     .setAllowEmpty(true).call().getName();
         } catch (GitAPIException e) {
-            throw new IllegalStateException("git restore of " + commit + " failed", e);
+            IllegalStateException failure = new IllegalStateException("git restore of " + commit + " failed", e);
+            putBack(original, failure);
+            throw failure;
+        } catch (RuntimeException e) {
+            putBack(original, e);
+            throw e;
+        }
+    }
+
+    private void putBack(String original, Exception failure) {
+        try {
+            resetHard(original);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    /** reset --hard: HEAD, index and working tree become {@code commit} (untracked files are left alone). */
+    public void resetHard(String commit) {
+        try {
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(commit).call();
+        } catch (GitAPIException e) {
+            throw new IllegalStateException("git reset --hard " + commit + " failed", e);
         }
     }
 

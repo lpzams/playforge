@@ -34,6 +34,14 @@ describe('api client', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('/api/setup');
   });
 
+  it('getSetup(true) asks for a fresh check instead of the cached report', async () => {
+    const fetchMock = respond(200, { ready: true, checks: [] });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.getSetup(true);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/setup?fresh=1');
+  });
+
   it('error body becomes ApiError', async () => {
     vi.stubGlobal('fetch', respond(409, { error: 'project x already has an active run' }));
 

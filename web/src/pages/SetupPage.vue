@@ -4,7 +4,7 @@ import { api } from '../api/client';
 import type { SetupCheck, SetupView } from '../api/types';
 
 /** Display order fixed by the spec; unknown ids go last. */
-const ORDER = ['docker', 'image', 'gateway', 'claude-api', 'codex-api', 'claude', 'codex', 'workspace', 'web'];
+const ORDER = ['docker', 'image', 'gateway', 'claude-api', 'codex-api', 'claude', 'codex', 'workspace', 'web', 'node'];
 const rank = (id: string) => (ORDER.indexOf(id) + 1 || ORDER.length + 1);
 
 const setup = ref<SetupView | null>(null);
@@ -23,7 +23,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const result = await api.getSetup();
+    const result = await api.getSetup(true);
     if (mine === seq) setup.value = result;
   } catch (e) {
     if (mine === seq) {
