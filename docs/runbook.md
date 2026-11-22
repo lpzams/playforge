@@ -61,7 +61,7 @@ curl -X POST localhost:8090/api/runs/<runId>/cancel     # 取消
 ## 一键启动和自检
 
 - **Windows**：`powershell -ExecutionPolicy Bypass -File scripts\start.ps1`；**macOS / Linux / Git Bash**：`./scripts/start.sh`。会检查 Java ≥ 21、Node、Docker，缺镜像或前端就自动构建，然后用真实引擎启动后端。加 `-CheckOnly` / `--check` 只检查不构建。
-- 启动后打开 http://localhost:8090/setup ：每一项是否就绪、没就绪怎么补。`Codex 服务连通` / `Claude 服务连通` 显示 HTTP 451 时，是代理出口节点所在地区被拒绝，切换节点后点“重新检查”。
+- 启动后打开 http://localhost:8090/setup ：每一项是否就绪、没就绪怎么补。`Codex 服务连通` / `Claude 服务连通` 会显示服务看到的出口地区；连不上（ECONNRESET、超时）时检查代理 / VPN 是否覆盖了 Docker 的流量（例如开启 TUN 模式），或稍后点“重新检查”。
 - 本机 Maven 需要代理或私有镜像时，脚本直接用 `mvnw`，请通过 `MAVEN_ARGS` 环境变量传入 `-s <你的 settings.xml>`。
 
 ## 失败重试、回退、下载、加入作品展

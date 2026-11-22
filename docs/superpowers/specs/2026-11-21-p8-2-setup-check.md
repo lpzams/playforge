@@ -31,7 +31,7 @@
   | `docker` | 沙箱 provider=docker | Docker 守护进程有响应 | fix：启动 Docker Desktop |
   | `image` | provider=docker | 配置的镜像存在（`docker image inspect`） | fix：构建命令（见上） |
   | `gateway` | provider=docker 且 egress 开启 | 网关容器在运行 | fix：后端会自动创建；仍失败时看后端日志/运行手册"网络白名单" |
-  | `claude-api` / `codex-api` | provider=docker、egress 开启、且用到该引擎 | 从网关容器不带凭证访问服务地址（不耗额度），有 HTTP 响应且不是 451 | 451 = 服务拒绝当前出口地区；连不上 = 代理没覆盖 Docker 流量。fix：切换代理节点。网关不在时标为"无法检查"。**后加的**：评测时 Codex 因代理出口地区被 OpenAI 拒绝（451）而全部失败，而原来的自检只看凭证文件在不在，显示"都准备好了" |
+  | `claude-api` / `codex-api` | provider=docker、egress 开启、且用到该引擎 | 从网关容器访问服务的 Cloudflare 诊断页 `/cdn-cgi/trace`（不需要凭证、不耗额度），返回 200 | detail 显示服务看到的出口地区；连不上 = 代理没覆盖 Docker 流量或网络抖动。（初版探测 API 地址、把不带凭证时的 451 "no_biscuit_no_service" 误读成地区封锁，已改。）网关不在时标为"无法检查"。**后加的**：评测时 Codex 因代理出口地区被 OpenAI 拒绝（451）而全部失败，而原来的自检只看凭证文件在不在，显示"都准备好了" |
   | `claude` | 写代码引擎=claude | 环境变量 PLAYFORGE_CLAUDE_TOKEN 非空（**绝不返回 token 内容**） | fix：`claude setup-token` 后设置用户环境变量，重开终端 |
   | `codex` | 审查引擎=codex | Codex 凭证文件存在 | fix：在宿主机执行 `codex login` |
   | `workspace` | 总是 | 工作区目录可写 | detail 显示路径 |
