@@ -304,6 +304,111 @@ describe('ProjectPage', () => {
     });
   });
 
+  describe('download', () => {
+    const openMenu = async (w: Awaited<ReturnType<typeof mountPage>>) => {
+      await w.find('[data-test="download"]').trigger('click');
+    };
+
+    it('links to the zips of the selected version', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      expect(w.find('[data-test="download-menu"]').exists()).toBe(false);
+      await openMenu(w);
+      expect(w.find('[data-test="download-source"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/6/source.zip');
+      expect(w.find('[data-test="download-game"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/6/game.zip');
+
+      await w.findAll('[data-test="run"]')[0].trigger('click');
+      await flushPromises();
+      await openMenu(w);
+      expect(w.find('[data-test="download-source"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/5/source.zip');
+      expect(w.find('[data-test="download-game"]').attributes('href')).toBe('/api/projects/abcdefghijkl/runs/5/game.zip');
+    });
+
+    it('is greyed out for a version that did not succeed', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'FAILED')], true))]]);
+      const w = await mountPage();
+      await openMenu(w);
+      for (const item of [w.find('[data-test="download-source"]'), w.find('[data-test="download-game"]')]) {
+        expect(item.element.tagName).not.toBe('A');
+        expect(item.attributes('href')).toBeUndefined();
+        expect(item.attributes('aria-disabled')).toBe('true');
+      }
+    });
+
+    it('closes on Escape and on a click outside', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      await openMenu(w);
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await flushPromises();
+      expect(w.find('[data-test="download-menu"]').exists()).toBe(false);
+
+      await openMenu(w);
+      document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      await flushPromises();
+      expect(w.find('[data-test="download-menu"]').exists()).toBe(false);
+    });
+  });
+
+  describe('adding to the showcase', () => {
+    const publishBtn = (w: Awaited<ReturnType<typeof mountPage>>) => w.find('[data-test="publish"]');
+    const result = { added: true, slug: ID, pushHint: 'git add showcase/site && git commit -m "showcase: add 躲陨石" && git push', siteUrl: 'https://example.github.io/playforge/' };
+
+    it('posts, then shows the push command, which can be copied, and the site link', async () => {
+      const writeText = vi.fn(async () => {});
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+      let answer: (r: Response) => void = () => {};
+      const fetchMock = stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED')], true))],
+        ['POST', /\/api\/projects\/abcdefghijkl\/publish$/, () => new Promise<Response>((resolve) => { answer = resolve; })],
+      ]);
+      const w = await mountPage();
+      expect(publishBtn(w).attributes('disabled')).toBeUndefined();
+
+      await publishBtn(w).trigger('click');
+      await flushPromises();
+      expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/projects/abcdefghijkl/publish' && init?.method === 'POST')).toBe(true);
+      expect(publishBtn(w).text()).toBe('正在导出…');
+      expect(publishBtn(w).attributes('disabled')).toBeDefined();
+
+      answer(json(result));
+      await flushPromises();
+      const card = w.find('[data-test="publish-result"]');
+      expect(card.text()).toContain('已加入作品展目录（showcase/site）');
+      expect(card.find('[data-test="push-hint"]').text()).toBe(result.pushHint);
+      expect(card.find('[data-test="site-link"]').attributes('href')).toBe(result.siteUrl);
+
+      await card.find('[data-test="copy-hint"]').trigger('click');
+      await flushPromises();
+      expect(writeText).toHaveBeenCalledWith(result.pushHint);
+      expect(card.find('[data-test="copy-hint"]').text()).toBe('已复制');
+
+      await card.find('[data-test="publish-close"]').trigger('click');
+      expect(w.find('[data-test="publish-result"]').exists()).toBe(false);
+    });
+
+    it('shows why the export failed', async () => {
+      stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED')], true))],
+        ['POST', /\/publish$/, () => json({ error: '导出脚本失败：no playable project' }, 500)],
+      ]);
+      const w = await mountPage();
+      await publishBtn(w).trigger('click');
+      await flushPromises();
+      expect(w.find('[data-test="publish-error"]').text()).toBe('导出脚本失败：no playable project');
+      expect(w.find('[data-test="publish-result"]').exists()).toBe(false);
+      expect(publishBtn(w).text()).toBe('加入作品展');
+    });
+
+    it('is disabled while a version is generating, and when there is nothing playable', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'RUNNING')], true))]]);
+      expect(publishBtn(await mountPage()).attributes('disabled')).toBeDefined();
+
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'FAILED')]))]]);
+      expect(publishBtn(await mountPage()).attributes('disabled')).toBeDefined();
+    });
+  });
+
   it('closes the stream on unmount', async () => {
     stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING')]))]]);
     const w = await mountPage();
