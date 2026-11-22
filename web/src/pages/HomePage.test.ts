@@ -100,6 +100,36 @@ describe('HomePage', () => {
     expect((w.find('textarea').element as HTMLTextAreaElement).value.length).toBeGreaterThan(5);
   });
 
+  it('offers the eight easy examples under the composer; one click fills it without sending', async () => {
+    const fetchMock = stubApi([['GET', /^\/api\/projects$/, () => json([])]]);
+    const { w } = await mountPage();
+    const examples = w.findAll('[data-test="example"]');
+    expect(examples).toHaveLength(8);
+    expect(w.find('[data-test="examples"]').text()).toContain('试试这些');
+    await examples[2].trigger('click');
+    expect((w.find('textarea').element as HTMLTextAreaElement).value)
+      .toBe('一个经典贪吃蛇：方向键控制，吃到食物变长加分，撞墙或撞到自己结束，空格重新开始');
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('start by genre fills a template with blanks and puts the cursor on the first one', async () => {
+    stubApi([['GET', /^\/api\/projects$/, () => json([])]]);
+    const w = mount(HomePage, { global: globalPlugins(testRouter()), attachTo: document.body });
+    await flushPromises();
+    const select = w.find('select[data-test="genre"]');
+    expect(select.findAll('option').map((o) => o.text()).slice(1))
+      .toEqual(['躲避', '接物', '贪吃蛇', '打砖块', '跳跃', '射击', '益智', '点击反应']);
+    await select.setValue('射击');
+    await flushPromises();
+    const box = w.find('textarea').element as HTMLTextAreaElement;
+    expect(box.value).toContain('＿＿＿');
+    expect(box.value).toContain('射击');
+    expect(document.activeElement).toBe(box);
+    expect(box.selectionStart).toBe(box.value.indexOf('＿＿＿'));
+    expect((select.element as HTMLSelectElement).value).toBe('');
+    w.unmount();
+  });
+
   it('setup banner shows how many checks are not ready and links to /setup', async () => {
     stubApi([
       ['GET', /^\/api\/projects$/, () => json([])],

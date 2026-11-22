@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, isActive } from '../api/client';
 import { openRunStream, type RunStream } from '../api/events';
 import type { ProjectView, PublishResult, RunEvent, RunView } from '../api/types';
-import { duration } from '../story/story';
+import { adviceFor, duration, failureKind } from '../story/story';
 import Composer from '../components/Composer.vue';
 import GameStage from '../components/GameStage.vue';
 import RunStory from '../components/RunStory.vue';
@@ -165,6 +165,37 @@ async function restore() {
   } finally {
     restoring.value = false;
   }
+}
+
+// After a failed or cancelled newest version: advice for its failure, retry as-is, or rephrase the request.
+const retryable = computed(() => !!selected.value && selected.value === latest.value
+  && (selected.value.status === 'FAILED' || selected.value.status === 'CANCELLED'));
+const advice = computed(() => {
+  if (selected.value?.status !== 'FAILED') return null;
+  const finished = events.value.find((e) => e.type === 'RUN_FINISHED');
+  return adviceFor(failureKind(selected.value.error ?? (finished?.payload.reason as string | undefined)));
+});
+const retrying = ref(false);
+const retryError = ref('');
+watch(selectedRunId, () => { retryError.value = ''; });
+
+async function retry() {
+  if (!selected.value) return;
+  retrying.value = true;
+  retryError.value = '';
+  try {
+    const created = await api.retryRun(props.id, selected.value.id);
+    await load();
+    selectedRunId.value = created.runId;
+  } catch (e) {
+    retryError.value = (e as Error).message;
+  } finally {
+    retrying.value = false;
+  }
+}
+
+function rephrase() {
+  if (selected.value) void composer.value?.setText(selected.value.instruction);
 }
 
 // Download menu: the source code / the built game of the version being looked at.
@@ -368,7 +399,16 @@ onUnmounted(() => {
         :follow-up="runs.indexOf(selected) > 0"
         :markup-image="selected.markup ? api.markupImageUrl(selected.id) : null"
         :preview-base="selected.id === previewRunId ? `/preview/${project.id}/` : null"
-      />
+      >
+        <div v-if="retryable" class="retry" data-test="retry-box">
+          <p v-if="advice" class="advice" data-test="retry-advice">{{ advice }}</p>
+          <div class="retry-actions">
+            <button type="button" class="pill tonal" data-test="retry" :disabled="retrying" @click="retry">重试这一版</button>
+            <button type="button" class="pill plain" data-test="rephrase" @click="rephrase">换个说法</button>
+          </div>
+          <p v-if="retryError" class="error-text" data-test="retry-error">{{ retryError }}</p>
+        </div>
+      </RunStory>
     </section>
   </div>
   <p v-else-if="error" class="error-text page-error">{{ error }}</p>
@@ -409,6 +449,10 @@ a.menu-item:hover { background: var(--surface); }
 .restore { height: 32px; padding: 0 16px; font-size: 13.5px; }
 .story-note { margin: -8px 0 20px; font-size: 13.5px; }
 .versions { display: flex; gap: 6px; flex-wrap: wrap; }
+.retry { margin: 0 0 16px 44px; }
+.advice { margin: 0 0 10px; font-size: 14px; color: var(--text-2); }
+.retry-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.retry .error-text { margin: 8px 0 0; }
 .page-error { max-width: 1100px; margin: 48px auto; padding: 0 24px; }
 @media (max-width: 760px) {
   .game-head { flex-direction: column; align-items: stretch; gap: 12px; }

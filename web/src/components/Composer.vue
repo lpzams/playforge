@@ -9,8 +9,7 @@ const props = withDefaults(defineProps<{
   maxLength?: number;
   /** data-test of the root; the button gets `${testId}-submit` (or "submit" when no testId). */
   testId?: string;
-  examples?: { label: string; text: string }[];
-}>(), { submitting: false, disabled: false, maxLength: 4000, testId: '', examples: () => [] });
+}>(), { submitting: false, disabled: false, maxLength: 4000, testId: '' });
 
 const emit = defineEmits<{ submit: [text: string] }>();
 const text = ref('');
@@ -37,7 +36,14 @@ function submit() {
 function clear() {
   text.value = '';
 }
-defineExpose({ clear, focus: () => box.value?.focus() });
+/** Fills the box from outside (an example, a template, a request to rephrase), focuses it and selects [from, to). */
+async function setText(value: string, from = value.length, to = from) {
+  text.value = value;
+  await nextTick();
+  box.value?.focus();
+  box.value?.setSelectionRange(from, to);
+}
+defineExpose({ clear, setText, focus: () => box.value?.focus() });
 </script>
 
 <template>
@@ -52,10 +58,7 @@ defineExpose({ clear, focus: () => box.value?.focus() });
       @keydown.meta.enter.prevent="submit"
     />
     <div class="row">
-      <div class="examples">
-        <button v-for="(ex, i) in examples" :key="i" type="button" class="example" data-test="example" @click="text = ex.text">
-          {{ ex.label }}
-        </button>
+      <div class="left">
         <slot name="left" />
       </div>
       <span v-if="tooLong" class="error-text">太长了（最多 {{ maxLength }} 字）</span>
@@ -82,9 +85,7 @@ defineExpose({ clear, focus: () => box.value?.focus() });
 textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; font: inherit; font-size: 16px; line-height: 1.6; color: var(--text); padding: 0; }
 textarea::placeholder { color: var(--muted); }
 .row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
-.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; }
-.example { height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: #fff; color: var(--text-2); font-size: 13.5px; cursor: pointer; }
-.example:hover { background: var(--tonal); color: var(--on-tonal); }
+.left { display: flex; flex-wrap: wrap; gap: 8px; margin-right: auto; }
 .send { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; display: grid; place-items: center; cursor: pointer; }
 .send:disabled { background: #c4c7c5; cursor: default; }
 .spin { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, .5); border-top-color: #fff; animation: spin .8s linear infinite; }

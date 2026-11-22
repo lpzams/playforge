@@ -39,6 +39,9 @@ export const api = {
   getRun: (runId: number) => request<RunView>('GET', `/api/runs/${runId}`),
   restoreRun: (projectId: string, runId: number) =>
     request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/restore`),
+  /** A new version with the same request (and markup) as a failed or cancelled one. */
+  retryRun: (projectId: string, runId: number) =>
+    request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/retry`),
   /** Plain GET links: the browser downloads the zip of one version (source code / built game). */
   sourceZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/source.zip`,
   gameZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/game.zip`,
