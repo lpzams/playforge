@@ -28,6 +28,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 /**
@@ -96,6 +97,27 @@ public class SetupChecker {
 
     private record Pending(Spec spec, Future<Outcome> future, long deadlineNanos) {}
 
+    static final Duration CACHE_FOR = Duration.ofSeconds(30);
+
+    /** Nanosecond clock for the cache (a test seam). */
+    volatile LongSupplier clock = System::nanoTime;
+    private SetupReport cached;
+    private long cachedAt;
+
+    /**
+     * The report, from a cache of up to {@link #CACHE_FOR}: the home page asks on every visit, and a full check makes
+     * several docker calls and outbound requests. {@code fresh} runs the checks anyway (and refreshes the cache).
+     * Concurrent callers wait for one running check instead of starting their own.
+     */
+    public synchronized SetupReport report(boolean fresh) {
+        long now = clock.getAsLong();
+        if (!fresh && cached != null && now - cachedAt < CACHE_FOR.toNanos()) return cached;
+        cached = check();
+        cachedAt = clock.getAsLong();
+        return cached;
+    }
+
+    /** Runs every applicable check now (uncached). */
     public SetupReport check() {
         ExecutorService exec = Executors.newVirtualThreadPerTaskExecutor();
         try {
@@ -180,7 +202,7 @@ public class SetupChecker {
      */
     private Spec reachSpec(String id, String label, String host, String path) {
         String url = "https://" + host + path;
-        String script = "fetch('" + url + "',{signal:AbortSignal.timeout(4000)})"
+        String script = "fetch('" + url + "',{signal:AbortSignal.timeout(3000)})"
                 + ".then(r=>console.log(r.status),e=>console.log('ERR '+((e.cause&&e.cause.code)||e.name)))";
         return new Spec(id, label,
                 "检查代理 / VPN：模型服务会拒绝不受支持地区的出口 IP（HTTP 451），连不上时多半是代理没覆盖 Docker 的流量；"

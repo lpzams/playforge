@@ -45,7 +45,8 @@ export const api = {
   /** Exports the playable game into showcase/site; committing and pushing is left to the user. */
   publish: (projectId: string) => request<PublishResult>('POST', `/api/projects/${encodeURIComponent(projectId)}/publish`),
   cancelRun: (runId: number) => request<void>('POST', `/api/runs/${runId}/cancel`),
-  getSetup: () => request<SetupView>('GET', '/api/setup'),
+  /** The setup report; cached on the server for a short while unless `fresh` (the setup page's 重新检查). */
+  getSetup: (fresh = false) => request<SetupView>('GET', fresh ? '/api/setup?fresh=1' : '/api/setup'),
 };
 
 export const isActive = (s: RunStatus) => s === 'QUEUED' || s === 'RUNNING';

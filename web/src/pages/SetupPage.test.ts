@@ -23,7 +23,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('SetupPage', () => {
   it('lists checks in spec order, marking passed ones and showing fixes for failed ones', async () => {
-    stubApi([['GET', /^\/api\/setup$/, () => json(NOT_READY)]]);
+    stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => json(NOT_READY)]]);
     const w = await mountPage();
 
     const rows = w.findAll('[data-test="check"]');
@@ -37,14 +37,14 @@ describe('SetupPage', () => {
   });
 
   it('says everything is ready when ready=true', async () => {
-    stubApi([['GET', /^\/api\/setup$/, () => json({ ready: true, checks: [NOT_READY.checks[0]] })]]);
+    stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => json({ ready: true, checks: [NOT_READY.checks[0]] })]]);
     const w = await mountPage();
     expect(w.text()).toContain('都准备好了');
   });
 
   it('shows loading, then an error line when the request fails', async () => {
     let fail!: (r: Response) => void;
-    stubApi([['GET', /^\/api\/setup$/, () => new Promise<Response>((r) => { fail = r; })]]);
+    stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => new Promise<Response>((r) => { fail = r; })]]);
     const w = mount(SetupPage, { global: globalPlugins() });
     await flushPromises();
     expect(w.text()).toContain('检查中…');
@@ -56,7 +56,7 @@ describe('SetupPage', () => {
   });
 
   it('"重新检查" fetches again', async () => {
-    const fetchMock = stubApi([['GET', /^\/api\/setup$/, () => json(NOT_READY)]]);
+    const fetchMock = stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => json(NOT_READY)]]);
     const w = await mountPage();
     expect(fetchMock).toHaveBeenCalledTimes(1);
 
@@ -66,7 +66,7 @@ describe('SetupPage', () => {
   });
 
   it('copy button writes the fix to the clipboard', async () => {
-    stubApi([['GET', /^\/api\/setup$/, () => json(NOT_READY)]]);
+    stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => json(NOT_READY)]]);
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     const w = await mountPage();
@@ -78,7 +78,7 @@ describe('SetupPage', () => {
   });
 
   it('hides the copy button when the clipboard is unavailable', async () => {
-    stubApi([['GET', /^\/api\/setup$/, () => json(NOT_READY)]]);
+    stubApi([['GET', /^\/api\/setup\?fresh=1$/, () => json(NOT_READY)]]);
     vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
     const w = await mountPage();
     expect(w.find('[data-test="fix"] code').exists()).toBe(true);

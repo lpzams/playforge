@@ -23,7 +23,7 @@ async function load() {
   loading.value = true;
   error.value = '';
   try {
-    const result = await api.getSetup();
+    const result = await api.getSetup(true);
     if (mine === seq) setup.value = result;
   } catch (e) {
     if (mine === seq) {

@@ -297,7 +297,47 @@ class SetupCheckerTest {
         assertThat(docker.execs).hasSize(2).allSatisfy(cmd -> {
             assertThat(cmd).noneMatch(a -> a.contains("\""));
             assertThat(String.join(" ", cmd)).doesNotContain(TOKEN);
+            // well inside the 5 s check deadline (which also covers starting docker exec), so a hung connection
+            // reports the real reason instead of a timeout
+            assertThat(String.join(" ", cmd)).contains("AbortSignal.timeout(3000)");
         });
+    }
+
+    // ---- cached report ----
+
+    long countVersionCalls() {
+        return docker.calls.stream().filter("version"::equals).count();
+    }
+
+    @Test
+    void theReportIsCachedForThirtySeconds() {
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+
+        SetupReport first = checker.report(false);
+        now[0] += Duration.ofSeconds(29).toNanos();
+        assertThat(checker.report(false)).isSameAs(first);
+        assertThat(countVersionCalls()).isEqualTo(1);
+
+        now[0] += Duration.ofSeconds(2).toNanos();
+        assertThat(checker.report(false)).isNotSameAs(first);
+        assertThat(countVersionCalls()).isEqualTo(2);
+    }
+
+    @Test
+    void aFreshReportBypassesTheCacheAndRefreshesIt() {
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+
+        SetupReport first = checker.report(false);
+        docker.image = false;
+        SetupReport fresh = checker.report(true);
+
+        assertThat(fresh.ready()).isFalse();
+        assertThat(countVersionCalls()).isEqualTo(2);
+        assertThat(checker.report(false)).isSameAs(fresh).isNotSameAs(first);
     }
 
     @Test

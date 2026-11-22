@@ -23,6 +23,9 @@ class SetupControllerTest {
     @Autowired
     MockMvc mvc;
 
+    @Autowired
+    dev.playforge.config.PlayforgeProperties props;
+
     @Test
     void reportsApplicableChecks() throws Exception {
         mvc.perform(get("/api/setup"))
@@ -37,5 +40,21 @@ class SetupControllerTest {
                 .andExpect(jsonPath("$.checks[1].id").value("web"))
                 .andExpect(jsonPath("$.checks[1].ok").value(false))
                 .andExpect(jsonPath("$.checks[1].fix", notNullValue()));
+    }
+
+    @Test
+    void theReportIsCachedUnlessFreshIsAsked() throws Exception {
+        mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(false));
+        java.nio.file.Path web = props.webDir();
+        java.nio.file.Files.createDirectories(web);
+        java.nio.file.Path index = web.resolve("index.html");
+        java.nio.file.Files.writeString(index, "<html></html>");
+        try {
+            mvc.perform(get("/api/setup")).andExpect(jsonPath("$.checks[1].ok").value(false)); // cached
+            mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(true));
+        } finally {
+            java.nio.file.Files.delete(index);
+            mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(false));
+        }
     }
 }
