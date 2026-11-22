@@ -37,10 +37,14 @@ public class ClaudeCliEngine implements AgentEngine {
         return AgentRole.CODER;
     }
 
-    /** Claude also plays the game (writes the playthrough) and judges screenshots (it can read images). */
+    /**
+     * Claude also plays the game (writes the playthrough) and judges screenshots (it can read images). It can stand
+     * in as the reviewer when Codex is unavailable (playforge.engines.reviewer=claude): the review prompt asks for the
+     * same JSON, and the orchestrator discards anything the reviewer changes in the sandbox afterwards.
+     */
     @Override
     public boolean supports(AgentRole role) {
-        return role == AgentRole.CODER || role == AgentRole.PLAYER || role == AgentRole.JUDGE;
+        return role == AgentRole.CODER || role == AgentRole.PLAYER || role == AgentRole.JUDGE || role == AgentRole.REVIEWER;
     }
 
     @Override
