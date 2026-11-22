@@ -36,6 +36,7 @@ public class ProjectController {
 
     private static final int TITLE_MAX = 40;
     static final String NOT_RETRYABLE = "只有失败或取消的版本可以重试";
+    static final String BUSY = "正在生成新版本，完成后再试";
 
     private final RunStore store;
     private final RunExecutor executor;
@@ -110,7 +111,7 @@ public class ProjectController {
             }
             boolean busy = store.listRuns(projectId).stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
-            if (busy) throw new ConflictException("project " + projectId + " already has an active run");
+            if (busy) throw new ConflictException(BUSY);
             return store.createRun(projectId, instruction, markup);
         });
         if (png != null) {

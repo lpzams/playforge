@@ -137,7 +137,8 @@ class RetryApiTest {
         String projectId = finishedProject("跳跃");
         long failed = finishedRun(projectId, "跳高一点", null, RunStatus.FAILED);
         store.createRun(projectId, "queued, never submitted");
-        retry(projectId, failed).andExpect(status().isConflict()).andExpect(jsonPath("$.error").exists());
+        retry(projectId, failed).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("正在生成新版本，完成后再试"));
         assertThat(getJson("/api/projects/" + projectId).get("runs")).hasSize(3);
     }
 
