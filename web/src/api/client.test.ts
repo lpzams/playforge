@@ -51,6 +51,20 @@ describe('api client', () => {
     expect(err.status).toBe(502);
   });
 
+  it('restoreRun posts and returns the new run; a refusal carries the server reason', async () => {
+    const fetchMock = respond(201, { projectId: 'abcdefghijkl', runId: 9 });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.restoreRun('abcdefghijkl', 4)).toEqual({ projectId: 'abcdefghijkl', runId: 9 });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/abcdefghijkl/runs/4/restore');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    vi.stubGlobal('fetch', respond(409, { error: '这一版已经是当前版本' }));
+    const err = await api.restoreRun('abcdefghijkl', 4).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe('这一版已经是当前版本');
+  });
+
   it('cancelRun posts', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
     vi.stubGlobal('fetch', fetchMock);

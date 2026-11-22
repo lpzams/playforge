@@ -92,11 +92,25 @@ const arr = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param opts.followUp   a version after the first: Claude changes existing code instead of writing a first version
  * @param previewBase where the latest build is served ("/preview/<id>/"), for the AI player's screenshots;
  *                    null for older versions, whose screenshots were replaced by the latest build's
+ * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
  */
-export function buildStory(events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean }): Story {
+export function buildStory(
+  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null },
+): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
   const finished = (finishedEvent?.payload.status as RunStatus | undefined) ?? null;
+  if (opts.restoredVersion != null) {
+    // A restore copies an archived version back: there are no steps to tell.
+    return {
+      entries: [{
+        key: 'restore', actor: 'Git', cls: 'git', mono: 'G', running: false, time: '',
+        lines: [`直接恢复了第 ${opts.restoredVersion} 版的代码和游戏，没有重新生成，也没有消耗额度。`],
+        quotes: [], failures: [], checks: '', ai: null, hints: [], blocked: '',
+      }],
+      note: null, finished, reason: (finishedEvent?.payload.reason as string | null | undefined) ?? null,
+    };
+  }
   const entries: Entry[] = [];
   let reviews = 0;
   let note: string | null = null;

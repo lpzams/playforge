@@ -31,6 +31,19 @@ const name = computed(() => (project.value?.title ?? '').split(/[：:]/)[0].repl
 const previewRunId = computed(() => [...runs.value].reverse().find((r) => r.status === 'SUCCEEDED')?.id ?? null);
 
 const versionLabel = (r: RunView) => `第 ${runs.value.indexOf(r) + 1} 版`;
+/** For a RESTORE run: the number of the version it brought back. */
+const restoredVersion = (r: RunView) => {
+  if (r.kind !== 'RESTORE') return null;
+  const i = runs.value.findIndex((x) => x.id === r.restoredFrom);
+  return i < 0 ? null : i + 1;
+};
+const storyLabel = (r: RunView) => {
+  if (r.kind === 'RESTORE') return restoredVersion(r) ? `回到第 ${restoredVersion(r)} 版` : r.instruction;
+  return runs.value.indexOf(r) === 0 ? '一句话需求' : `修改需求（${versionLabel(r)}）`;
+};
+/** A succeeded old version that cannot be brought back in seconds: made before builds were archived. */
+const noArchive = computed(() => !!selected.value && selected.value.status === 'SUCCEEDED'
+  && !selected.value.restorable && selected.value.id !== previewRunId.value);
 const took = (r: RunView) => (r.startedAt && r.finishedAt ? duration(Date.parse(r.finishedAt) - Date.parse(r.startedAt)) : '');
 
 const meta = computed(() => {
@@ -133,6 +146,27 @@ async function followUp(text: string) {
   }
 }
 
+// Going back to a version: a new version with the old code and build, made in seconds by the server.
+const restoring = ref(false);
+const restoreError = ref('');
+watch(selectedRunId, () => { restoreError.value = ''; });
+
+async function restore() {
+  if (!selected.value) return;
+  restoring.value = true;
+  restoreError.value = '';
+  try {
+    const created = await api.restoreRun(props.id, selected.value.id);
+    await load();
+    selectedRunId.value = created.runId;
+    previewVersion.value++;
+  } catch (e) {
+    restoreError.value = (e as Error).message;
+  } finally {
+    restoring.value = false;
+  }
+}
+
 async function cancel() {
   if (!latest.value) return;
   try {
@@ -219,15 +253,28 @@ onUnmounted(() => {
             :aria-pressed="r.id === selectedRunId"
             @click="selectedRunId = r.id"
           >
-            {{ versionLabel(r) }}<span v-if="isActive(r.status)">（生成中）</span><span v-else-if="r.status === 'FAILED'">（失败）</span><span v-else-if="r.status === 'CANCELLED'">（已取消）</span>
+            {{ versionLabel(r) }}<span v-if="restoredVersion(r)">（回到第 {{ restoredVersion(r) }} 版）</span><span v-if="isActive(r.status)">（生成中）</span><span v-else-if="r.status === 'FAILED'">（失败）</span><span v-else-if="r.status === 'CANCELLED'">（已取消）</span>
           </button>
         </div>
+        <button
+          v-if="selected?.restorable"
+          type="button"
+          class="pill tonal restore"
+          data-test="restore"
+          :disabled="active || restoring"
+          @click="restore"
+        >回到这一版</button>
       </div>
+      <p v-if="restoreError" class="error-text story-note" data-test="restore-error">{{ restoreError }}</p>
+      <p v-else-if="noArchive" class="muted story-note" data-test="no-archive">
+        这一版是回退功能上线前生成的，没有留存构建产物，不能一键回到；可以用文字描述让 AI 改回去。
+      </p>
       <RunStory
         v-if="selected"
         :events="events"
         :instruction="selected.instruction"
-        :label="runs.indexOf(selected) === 0 ? '一句话需求' : `修改需求（${versionLabel(selected)}）`"
+        :label="storyLabel(selected)"
+        :restored-version="restoredVersion(selected)"
         :follow-up="runs.indexOf(selected) > 0"
         :markup-image="selected.markup ? api.markupImageUrl(selected.id) : null"
         :preview-base="selected.id === previewRunId ? `/preview/${project.id}/` : null"
@@ -252,7 +299,9 @@ onUnmounted(() => {
 .marked-count { font-size: 13.5px; color: var(--muted); }
 .story { margin-top: 40px; }
 .story-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
-.story-head h2 { font-size: 20px; margin: 0; }
+.story-head h2 { font-size: 20px; margin: 0 auto 0 0; }
+.restore { height: 32px; padding: 0 16px; font-size: 13.5px; }
+.story-note { margin: -8px 0 20px; font-size: 13.5px; }
 .versions { display: flex; gap: 6px; flex-wrap: wrap; }
 .page-error { max-width: 1100px; margin: 48px auto; padding: 0 24px; }
 @media (max-width: 760px) {

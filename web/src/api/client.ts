@@ -37,6 +37,8 @@ export const api = {
     request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs`, markup ? { instruction, markup } : { instruction }),
   markupImageUrl: (runId: number) => `/api/runs/${runId}/markup.png`,
   getRun: (runId: number) => request<RunView>('GET', `/api/runs/${runId}`),
+  restoreRun: (projectId: string, runId: number) =>
+    request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/restore`),
   cancelRun: (runId: number) => request<void>('POST', `/api/runs/${runId}/cancel`),
   getSetup: () => request<SetupView>('GET', '/api/setup'),
 };

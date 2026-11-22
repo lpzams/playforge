@@ -2,13 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { ProjectView } from '../api/types';
 import HomePage from './HomePage.vue';
-import { globalPlugins, json, stubApi, testRouter } from '../test-utils';
+import { globalPlugins, json, runView, stubApi, testRouter } from '../test-utils';
 
 function project(id: string, title: string, createdAt: string, status: string, previewAvailable = false): ProjectView {
   return {
     id, title, prompt: title, createdAt, previewAvailable,
-    runs: [{ id: 1, projectId: id, instruction: title, status: status as never, error: null, baseCommit: null,
-      resultCommit: null, createdAt, startedAt: null, finishedAt: null, steps: [] }],
+    runs: [runView({ id: 1, projectId: id, instruction: title, status: status as never, createdAt })],
   };
 }
 
