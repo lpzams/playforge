@@ -6,10 +6,13 @@ import dev.playforge.api.dto.CreatedResponse;
 import dev.playforge.api.dto.ProjectView;
 import dev.playforge.api.dto.RunView;
 import dev.playforge.config.PlayforgeProperties;
+import dev.playforge.orchestration.RestoreRefusedException;
 import dev.playforge.orchestration.RunExecutor;
+import dev.playforge.orchestration.RunRestorer;
 import dev.playforge.run.Markup;
 import dev.playforge.run.MarkupImages;
 import dev.playforge.run.Project;
+import dev.playforge.run.ProjectLocks;
 import dev.playforge.run.Run;
 import dev.playforge.run.RunStatus;
 import dev.playforge.run.RunStore;
@@ -35,14 +38,18 @@ public class ProjectController {
     private final RunStore store;
     private final RunExecutor executor;
     private final PlayforgeProperties props;
-
     private final MarkupImages images;
+    private final RunRestorer restorer;
+    private final ProjectLocks locks;
 
-    public ProjectController(RunStore store, RunExecutor executor, PlayforgeProperties props, MarkupImages images) {
+    public ProjectController(RunStore store, RunExecutor executor, PlayforgeProperties props, MarkupImages images,
+                             RunRestorer restorer, ProjectLocks locks) {
         this.props = props;
         this.images = images;
         this.store = store;
         this.executor = executor;
+        this.restorer = restorer;
+        this.locks = locks;
     }
 
     @PostMapping
@@ -58,9 +65,6 @@ public class ProjectController {
     @ResponseStatus(HttpStatus.CREATED)
     public CreatedResponse createRun(@PathVariable String projectId, @Valid @RequestBody CreateRunRequest req) {
         store.getProject(projectId);
-        boolean busy = store.listRuns(projectId).stream()
-                .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
-        if (busy) throw new ConflictException("project " + projectId + " already has an active run");
         Markup markup = null;
         byte[] image = null;
         if (req.markup() != null) {
@@ -71,10 +75,18 @@ public class ProjectController {
                 throw new BadRequestException(e.getMessage());
             }
         }
-        Run run = store.createRun(projectId, req.instruction(), markup);
-        if (image != null) {
+        Markup m = markup;
+        byte[] png = image;
+        // Same lock as restoring a version: the busy check and the new run must not interleave with a restore.
+        Run run = locks.withLock(projectId, () -> {
+            boolean busy = store.listRuns(projectId).stream()
+                    .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
+            if (busy) throw new ConflictException("project " + projectId + " already has an active run");
+            return store.createRun(projectId, req.instruction(), m);
+        });
+        if (png != null) {
             try {
-                images.save(run.getId(), image);
+                images.save(run.getId(), png);
             } catch (RuntimeException e) {
                 store.finishRun(run.getId(), RunStatus.FAILED, "could not store the marked screenshot", null);
                 throw e;
@@ -82,6 +94,17 @@ public class ProjectController {
         }
         executor.submit(run.getId());
         return new CreatedResponse(projectId, run.getId());
+    }
+
+    /** Goes back to an earlier version: a new RESTORE run, completed before the response. */
+    @PostMapping("/{projectId}/runs/{runId}/restore")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreatedResponse restore(@PathVariable String projectId, @PathVariable long runId) {
+        try {
+            return new CreatedResponse(projectId, restorer.restore(projectId, runId).getId());
+        } catch (RestoreRefusedException e) {
+            throw new ConflictException(e.getMessage());
+        }
     }
 
     @GetMapping
@@ -95,8 +118,10 @@ public class ProjectController {
     }
 
     private ProjectView view(Project p) {
-        List<RunView> runs = store.listRuns(p.getId()).stream()
-                .map(r -> RunView.of(r, store.listSteps(r.getId())))
+        List<Run> all = store.listRuns(p.getId());
+        Long live = RunRestorer.liveRunId(all);
+        List<RunView> runs = all.stream()
+                .map(r -> RunView.of(r, store.listSteps(r.getId()), restorer.restorable(r, live)))
                 .toList();
         boolean preview = Files.isRegularFile(props.previewDir().resolve(p.getId()).resolve("index.html"));
         return new ProjectView(p.getId(), p.getTitle(), p.getPrompt(), p.getCreatedAt(), preview, runs);

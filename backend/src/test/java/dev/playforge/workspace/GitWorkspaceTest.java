@@ -1,10 +1,14 @@
 package dev.playforge.workspace;
 
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -118,6 +122,44 @@ class GitWorkspaceTest {
             String second = ws.commitAll("delete");
             assertThat(second).isNotEqualTo(first);
             assertThat(ws.diffWorkingTree(second)).isEmpty();
+        }
+    }
+
+    @Test
+    void restoreTreeMakesANewCommitWithTheOldVersionsFiles() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            String v2 = ws.commitAll("v2");
+
+            String restored = ws.restoreTree(v1, "restore: 回到第 1 版");
+
+            assertThat(restored).matches("[0-9a-f]{40}").isNotEqualTo(v1).isNotEqualTo(v2);
+            assertThat(ws.head()).contains(restored);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v1");
+            assertThat(dir.resolve("b.txt")).doesNotExist();
+            assertThat(ws.diffWorkingTree(v1)).isEmpty();
+            assertThat(ws.diffWorkingTree(restored)).isEmpty();
+            try (Git git = Git.open(dir.toFile())) {
+                List<RevCommit> log = new ArrayList<>();
+                git.log().call().forEach(log::add);
+                assertThat(log).extracting(RevCommit::getName).containsExactly(restored, v2, v1);
+                assertThat(log.get(0).getParent(0).getName()).isEqualTo(v2);
+                assertThat(log.get(0).getFullMessage()).isEqualTo("restore: 回到第 1 版");
+            }
+        }
+    }
+
+    @Test
+    void restoreTreeOfTheCurrentTreeStillCommits() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            String restored = ws.restoreTree(v1, "restore");
+            assertThat(restored).isNotEqualTo(v1);
+            assertThat(ws.head()).contains(restored);
         }
     }
 }

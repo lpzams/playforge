@@ -110,6 +110,23 @@ public final class GitWorkspace implements AutoCloseable {
     }
 
     /**
+     * Makes a new commit on top of HEAD whose tree is {@code commit}'s: reset --hard to it (working tree and
+     * index become that version, files added later are deleted), reset --soft back to the original HEAD, commit.
+     * History stays linear and nothing is lost. Returns the new commit.
+     */
+    public String restoreTree(String commit, String message) {
+        String original = head().orElseThrow(() -> new IllegalStateException("nothing to restore onto: no commits yet"));
+        try {
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(commit).call();
+            git.reset().setMode(ResetCommand.ResetType.SOFT).setRef(original).call();
+            return git.commit().setMessage(message).setAuthor(IDENT).setCommitter(IDENT).setSign(false).setNoVerify(true)
+                    .setAllowEmpty(true).call().getName();
+        } catch (GitAPIException e) {
+            throw new IllegalStateException("git restore of " + commit + " failed", e);
+        }
+    }
+
+    /**
      * Restores tracked files to HEAD and deletes untracked, non-ignored files (ignored ones such as
      * node_modules are kept). Used before a new run so leftovers of a failed run are not folded into it.
      */
