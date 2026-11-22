@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GitWorkspaceTest {
 
@@ -160,6 +161,43 @@ class GitWorkspaceTest {
             String restored = ws.restoreTree(v1, "restore");
             assertThat(restored).isNotEqualTo(v1);
             assertThat(ws.head()).contains(restored);
+        }
+    }
+
+    @Test
+    void restoreTreeThatFailsBetweenTheResetsPutsTheRepoBack() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            String v2 = ws.commitAll("v2");
+
+            assertThatThrownBy(() -> ws.restoreTree(v1, "restore", () -> {
+                throw new IllegalStateException("boom between the resets");
+            })).hasMessageContaining("boom between the resets");
+
+            assertThat(ws.head()).contains(v2);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v2");
+            assertThat(Files.readString(dir.resolve("b.txt"))).isEqualTo("added later");
+            assertThat(ws.diffWorkingTree(v2)).isEmpty();
+        }
+    }
+
+    @Test
+    void resetHardMovesHeadAndWorkingTreeBack() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            ws.commitAll("v2");
+
+            ws.resetHard(v1);
+
+            assertThat(ws.head()).contains(v1);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v1");
+            assertThat(dir.resolve("b.txt")).doesNotExist();
         }
     }
 }

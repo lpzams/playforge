@@ -1,5 +1,6 @@
 package dev.playforge.api;
 
+import dev.playforge.orchestration.RestoreFailedException;
 import dev.playforge.showcase.ShowcaseFailedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -36,6 +37,12 @@ public class ApiExceptionHandler {
     ResponseEntity<Map<String, String>> showcaseFailed(ShowcaseFailedException e) {
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("error", e.getMessage(), "output", e.output()));
+    }
+
+    /** A restore failed part-way and was rolled back. */
+    @ExceptionHandler(RestoreFailedException.class)
+    ResponseEntity<Map<String, String>> restoreFailed(RestoreFailedException e) {
+        return error(HttpStatus.INTERNAL_SERVER_ERROR, e.getMessage());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

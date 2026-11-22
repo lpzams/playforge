@@ -1,6 +1,8 @@
 package dev.playforge.run;
 
 import dev.playforge.config.PlayforgeProperties;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -19,6 +21,8 @@ import java.util.stream.Stream;
  */
 @Service
 public class PreviewArchive {
+
+    private static final Logger log = LoggerFactory.getLogger(PreviewArchive.class);
 
     private final Path previews;
     private final Path root;
@@ -61,17 +65,90 @@ public class PreviewArchive {
         deleteTree(dir(projectId, runId));
     }
 
-    /** Copies {@code src} to a temporary sibling of {@code target} first, so a failed copy leaves the target alone. */
-    private static void replace(Path src, Path target) {
-        Path tmp = target.resolveSibling(target.getFileName() + ".tmp-" + UUID.randomUUID());
+    /** A copy of a project's live build taken before replacing it; closing it deletes the copy. */
+    public record LiveBackup(Path dir) implements AutoCloseable {
+        boolean empty() {
+            return dir == null;
+        }
+
+        /** Deletes the copy; a failure is only logged (it is outside what /preview serves). */
+        @Override
+        public void close() {
+            if (dir == null) return;
+            try {
+                deleteTree(dir);
+            } catch (UncheckedIOException e) {
+                log.warn("could not delete the live preview backup {}: {}", dir, e.getMessage());
+            }
+        }
+    }
+
+    /** Copies the project's live build aside (outside what /preview serves); an empty backup when there is none. */
+    public LiveBackup backupLive(String projectId) {
+        Path live = previews.resolve(projectId);
+        if (!Files.isDirectory(live)) return new LiveBackup(null);
+        Path dir = root.resolve(projectId).resolve(".live-backup-" + UUID.randomUUID());
+        try {
+            copyTree(live, dir);
+        } catch (IOException e) {
+            deleteTree(dir);
+            throw new UncheckedIOException("could not back up " + live, e);
+        }
+        return new LiveBackup(dir);
+    }
+
+    /** Puts a backed-up live build back; for an empty backup, removes the live build (there was none). */
+    public void restoreLive(String projectId, LiveBackup backup) {
+        Path live = previews.resolve(projectId);
+        if (backup.empty()) deleteTree(live);
+        else replace(backup.dir(), live);
+    }
+
+    /**
+     * Copies {@code src} to a temporary sibling of {@code target}, renames the old target aside, moves the copy in,
+     * then deletes the old one. A failed copy or rename leaves the target as it was: on Windows a locked file makes a
+     * directory rename fail as a whole, while deleting the target in place could leave it half-deleted.
+     */
+    private void replace(Path src, Path target) {
+        String id = UUID.randomUUID().toString();
+        Path tmp = target.resolveSibling(target.getFileName() + ".tmp-" + id);
+        Path aside = target.resolveSibling(target.getFileName() + ".old-" + id);
         try {
             copyTree(src, tmp);
-            deleteTree(target);
-            Files.move(tmp, target, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException e) {
             deleteTree(tmp);
             throw new UncheckedIOException("could not copy " + src + " to " + target, e);
         }
+        boolean hadTarget = Files.exists(target);
+        try {
+            if (hadTarget) move(target, aside);
+        } catch (IOException e) {
+            deleteTree(tmp);
+            throw new UncheckedIOException("could not move " + target + " aside", e);
+        }
+        try {
+            move(tmp, target);
+        } catch (IOException e) {
+            try {
+                if (hadTarget) move(aside, target);
+            } catch (IOException back) {
+                e.addSuppressed(back);
+            }
+            deleteTree(tmp);
+            throw new UncheckedIOException("could not move the new copy into " + target, e);
+        }
+        if (hadTarget) {
+            try {
+                deleteTree(aside);
+            } catch (UncheckedIOException e) {
+                log.warn("could not delete the replaced {}: {}", aside, e.getMessage());
+            }
+        }
+    }
+
+    /** One directory rename (overridable so tests can make it fail). */
+    void move(Path from, Path to) throws IOException {
+        Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
     }
 
     private static void copyTree(Path src, Path target) throws IOException {
