@@ -27,3 +27,16 @@ node eval/run.mjs --label baseline --report-only    # 只根据已保存的结�
 | AI 试玩拦下的问题 | 硬性检查已经通过、但 AI 试玩员实际玩时发现问题的游戏数，以及其中最终被修好的数量 |
 | token | 每条平均输入、输出 token（Claude 和 Codex 合计） |
 | 失败原因 | 整体超时、某步骤出错、试玩修复后仍未通过（附失败的检查项）等 |
+
+## 对比实验：美术指引的效果
+
+写代码的提示词默认带"美术指引"（配色、精灵图、粒子反馈、无外部素材）。要衡量它的效果，用同一批题目各跑一次，比较报告里的"AI 评委平均分"（尤其画面分）和成功率：
+
+```bash
+# 关闭美术指引启动后端（在 backend 目录）
+./mvnw spring-boot:run -Dspring-boot.run.profiles=real "-Dspring-boot.run.arguments=--playforge.prompt.art-direction=false"
+node eval/run.mjs --label no-art --only arcade-1,catch-1,jump-1,shoot-1
+
+# 正常（开启）启动后端
+node eval/run.mjs --label art --only arcade-1,catch-1,jump-1,shoot-1
+```

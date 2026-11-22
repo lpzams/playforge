@@ -74,6 +74,10 @@ public class RunOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(RunOrchestrator.class);
     /** New sandboxes a run may move to after its container died, before it gives up. */
     static final int MAX_SANDBOX_REPLACEMENTS = 2;
+
+    /** Append the art direction to coder prompts (off only to measure its effect with the evaluation). */
+    @org.springframework.beans.factory.annotation.Value("${playforge.prompt.art-direction:true}")
+    boolean artDirection = true;
     private static final String SYSTEM = "system";
 
     private final RunStore store;
@@ -236,7 +240,7 @@ public class RunOrchestrator {
         String instruction = ctx.run().getInstruction();
         switch (step.getType()) {
             case CODE -> {
-                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, PromptTemplates.code(instruction)));
+                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, PromptTemplates.code(instruction, artDirection)));
                 ctx.sandbox().syncOut(ctx.hostDir());
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }

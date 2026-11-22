@@ -37,7 +37,32 @@ public final class PromptTemplates {
             - Run `npm run build` before you finish and fix any error it reports.
             """;
 
+    /**
+     * Makes generated games look designed rather than like flat rectangles. Art has to be drawn: the sandbox network
+     * only reaches the model APIs and npm, and the game is served offline from a sandboxed origin.
+     */
+    private static final String ART_DIRECTION = """
+            Art direction (the game should look designed, not like placeholder boxes):
+            - Pick one coherent palette of 4-6 colors that fits the theme and use it everywhere (background, sprites,
+              HUD, screens).
+            - Give the background depth: a gradient, a subtle pattern or parallax layers, not a flat fill.
+            - Draw the player, enemies and items as recognizable sprites, not plain rectangles or circles: inline
+              SVG strings turned into images (data URLs) or textures generated at startup (e.g. Phaser
+              Graphics.generateTexture), kept in their own module such as src/art.js.
+            - There are no external assets: no external URLs, no image/font/audio downloads (the network is blocked
+              and the game must work offline). Everything is drawn in code or written as inline SVG.
+            - Add feedback that makes actions feel good: particles when something is hit or collected, a short
+              screen shake or flash on damage, small squash/bounce animations.
+            - Style the HUD and the start / game-over screens: readable type, the palette, a clear call to action.
+            - Keep it light: the game must stay smooth and the canvas must not be blank at any moment.
+            """;
+
     public static String code(String instruction) {
+        return code(instruction, true);
+    }
+
+    /** @param artDirection append the art direction (configurable so its effect can be measured by the evaluation) */
+    public static String code(String instruction, boolean artDirection) {
         return """
                 You are building a small browser game.
 
@@ -46,9 +71,9 @@ public final class PromptTemplates {
                 %s
                 >>>
 
-                %s
+                %s%s
                 Implement the request completely in the current directory.
-                """.formatted(instruction, GAME_RULES);
+                """.formatted(instruction, GAME_RULES, artDirection ? ART_DIRECTION : "");
     }
 
     /**

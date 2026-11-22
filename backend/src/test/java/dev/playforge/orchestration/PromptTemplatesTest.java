@@ -17,6 +17,16 @@ class PromptTemplatesTest {
     }
 
     @Test
+    void artDirectionAsksForDrawnArtWithoutExternalAssets() {
+        String p = PromptTemplates.code("x", true);
+        assertThat(p).contains("Art direction").contains("palette").contains("SVG")
+                .contains("no external URLs").contains("particles");
+        // The sandbox network only allows the model APIs and npm: a game that loads remote art breaks.
+        assertThat(PromptTemplates.code("x", false)).doesNotContain("Art direction");
+        assertThat(PromptTemplates.code("x")).contains("Art direction");
+    }
+
+    @Test
     void codePromptMentionsTemplateAndProbeSdk() {
         String p = PromptTemplates.code("x");
         assertThat(p).contains("src/probe-sdk.js").contains("installProbe").contains("base: './'");
