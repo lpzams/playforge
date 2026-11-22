@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,14 @@ public class ProcessRunner {
     /** Text mode: stdout delivered line by line (UTF-8). {@code stdin} may be null. */
     public ExecResult run(List<String> cmd, Map<String, String> extraEnv, byte[] stdin, Duration timeout,
                           CancellationToken cancel, Consumer<String> stdoutLine) {
-        return execute(cmd, extraEnv, stdin == null ? null : new ByteArrayInputStream(stdin), timeout, cancel, out -> {
+        return run(cmd, null, extraEnv, stdin, timeout, cancel, stdoutLine);
+    }
+
+    /** Text mode in {@code workingDir} (null = this process's working directory). */
+    public ExecResult run(List<String> cmd, Path workingDir, Map<String, String> extraEnv, byte[] stdin, Duration timeout,
+                          CancellationToken cancel, Consumer<String> stdoutLine) {
+        InputStream in = stdin == null ? null : new ByteArrayInputStream(stdin);
+        return execute(cmd, workingDir, extraEnv, in, timeout, cancel, out -> {
             try (BufferedReader r = new BufferedReader(new InputStreamReader(out, StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) stdoutLine.accept(line);
@@ -41,7 +49,7 @@ public class ProcessRunner {
     /** Binary mode: stdin copied from {@code stdin}, stdout copied verbatim to {@code stdout}. */
     public ExecResult runBinary(List<String> cmd, InputStream stdin, OutputStream stdout, Duration timeout,
                                 CancellationToken cancel) {
-        return execute(cmd, Map.of(), stdin, timeout, cancel, out -> out.transferTo(stdout));
+        return execute(cmd, null, Map.of(), stdin, timeout, cancel, out -> out.transferTo(stdout));
     }
 
     @FunctionalInterface
@@ -49,10 +57,11 @@ public class ProcessRunner {
         void handle(InputStream out) throws IOException;
     }
 
-    private ExecResult execute(List<String> cmd, Map<String, String> extraEnv, InputStream stdin, Duration timeout,
-                               CancellationToken cancel, StdoutHandler stdoutHandler) {
+    private ExecResult execute(List<String> cmd, Path workingDir, Map<String, String> extraEnv, InputStream stdin,
+                               Duration timeout, CancellationToken cancel, StdoutHandler stdoutHandler) {
         cancel.throwIfCancelled();
         ProcessBuilder pb = new ProcessBuilder(cmd);
+        if (workingDir != null) pb.directory(workingDir.toFile());
         pb.environment().putAll(extraEnv);
         Process process;
         try {

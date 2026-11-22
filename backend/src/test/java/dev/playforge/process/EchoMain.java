@@ -27,6 +27,12 @@ public final class EchoMain {
                 Thread.sleep(30_000);
             }
             case "env" -> out.println(System.getenv(args[1]));
+            case "cwd" -> out.println(java.nio.file.Path.of("").toAbsolutePath());
+            case "both" -> {
+                out.println("to stdout");
+                System.err.println("to stderr");
+                System.exit(Integer.parseInt(args[1]));
+            }
             case "longline" -> out.println("x".repeat(Integer.parseInt(args[1])));
             default -> throw new IOException("unknown mode " + args[0]);
         }
