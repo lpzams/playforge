@@ -28,12 +28,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.file.Files;
 import java.util.List;
+import java.util.NoSuchElementException;
 
 @RestController
 @RequestMapping("/api/projects")
 public class ProjectController {
 
     private static final int TITLE_MAX = 40;
+    static final String NOT_RETRYABLE = "只有失败或取消的版本可以重试";
 
     private final RunStore store;
     private final RunExecutor executor;
@@ -75,14 +77,41 @@ public class ProjectController {
                 throw new BadRequestException(e.getMessage());
             }
         }
-        Markup m = markup;
-        byte[] png = image;
+        return new CreatedResponse(projectId, startRun(projectId, req.instruction(), markup, image, null));
+    }
+
+    /**
+     * Tries a failed or cancelled run again: a new GENERATE run with the same instruction and markup (the marked
+     * screenshot is copied to the new run).
+     */
+    @PostMapping("/{projectId}/runs/{runId}/retry")
+    @ResponseStatus(HttpStatus.CREATED)
+    public CreatedResponse retry(@PathVariable String projectId, @PathVariable long runId) {
+        store.getProject(projectId);
+        Run source = store.getRun(runId);
+        if (!source.getProjectId().equals(projectId)) {
+            throw new NoSuchElementException("run " + runId + " not found in project " + projectId);
+        }
+        byte[] png = source.getMarkup() == null ? null : images.load(runId).orElse(null);
+        return new CreatedResponse(projectId,
+                startRun(projectId, source.getInstruction(), Markup.fromJson(source.getMarkup()), png, runId));
+    }
+
+    /**
+     * Creates a queued GENERATE run (with its marked screenshot, if any) and submits it.
+     * @param retryOf when retrying: the run being retried, checked under the lock to be FAILED or CANCELLED
+     */
+    private long startRun(String projectId, String instruction, Markup markup, byte[] png, Long retryOf) {
         // Same lock as restoring a version: the busy check and the new run must not interleave with a restore.
         Run run = locks.withLock(projectId, () -> {
+            if (retryOf != null) {
+                RunStatus s = store.getRun(retryOf).getStatus();
+                if (s != RunStatus.FAILED && s != RunStatus.CANCELLED) throw new ConflictException(NOT_RETRYABLE);
+            }
             boolean busy = store.listRuns(projectId).stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
             if (busy) throw new ConflictException("project " + projectId + " already has an active run");
-            return store.createRun(projectId, req.instruction(), m);
+            return store.createRun(projectId, instruction, markup);
         });
         if (png != null) {
             try {
@@ -93,7 +122,7 @@ public class ProjectController {
             }
         }
         executor.submit(run.getId());
-        return new CreatedResponse(projectId, run.getId());
+        return run.getId();
     }
 
     /** Goes back to an earlier version: a new RESTORE run, completed before the response. */
