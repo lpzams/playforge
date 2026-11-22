@@ -47,6 +47,18 @@ export function outage(recentFailures) {
   return /步骤出错$|^平台内部错误$|^沙箱容器反复失效$/.test(a) ? a : null;
 }
 
+const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED']);
+const finished = (saved) => !!(saved?.run && TERMINAL.has(saved.run.status));
+
+/**
+ * Whether a prompt's saved result (before and after evaluating it in this invocation) should feed {@link outage}:
+ * only runs that finished just now. A result already finished in an earlier invocation is skipped, and old
+ * failures must not stop a rerun before anything new has run.
+ */
+export function finishedNow(before, after) {
+  return !finished(before) && finished(after) && Array.isArray(after.events);
+}
+
 /** One evaluated prompt: its run (RunView) and the run's event log. */
 export function summarizeRun(meta, run, events) {
   const steps = run.steps ?? [];
