@@ -10,9 +10,11 @@ const props = defineProps<{
   events: RunEvent[]; previewBase: string | null; instruction: string; label: string; followUp?: boolean;
   /** The screenshot the player marked for this request, if any. */
   markupImage?: string | null;
+  /** For a RESTORE run: the number of the version it brought back (the label already says it all). */
+  restoredVersion?: number | null;
 }>();
 
-const story = computed(() => buildStory(props.events, { previewBase: props.previewBase, followUp: props.followUp }));
+const story = computed(() => buildStory(props.events, { previewBase: props.previewBase, followUp: props.followUp, restoredVersion: props.restoredVersion }));
 const showNote = ref(false);
 const showLog = ref(false);
 </script>
@@ -23,7 +25,7 @@ const showLog = ref(false);
       <div class="who user">需</div>
       <div>
         <div class="entry-head"><span class="name">{{ label }}</span></div>
-        <p class="entry-text plain-text">{{ instruction }}</p>
+        <p v-if="restoredVersion == null" class="entry-text plain-text">{{ instruction }}</p>
         <a v-if="markupImage" class="marked" :href="markupImage" target="_blank" rel="noopener" data-test="marked-shot">
           <img :src="markupImage" alt="圈出要改的地方" loading="lazy" />
         </a>

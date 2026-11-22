@@ -24,6 +24,12 @@ export interface RunView {
   startedAt: string | null;
   finishedAt: string | null;
   steps: StepView[];
+  /** GENERATE: made by the AI; RESTORE: an earlier version brought back as-is (no steps, no quota). */
+  kind: 'GENERATE' | 'RESTORE';
+  /** For RESTORE: the id of the run that was brought back. */
+  restoredFrom: number | null;
+  /** Can be brought back in seconds: succeeded, archived, and not the version being played now. */
+  restorable: boolean;
   /** Areas the player marked on a screenshot for this request (image at /api/runs/{id}/markup.png). */
   markup?: { canvas: { width: number; height: number }; boxes: { x: number; y: number; w: number; h: number }[] } | null;
 }

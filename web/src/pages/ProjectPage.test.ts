@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushPromises, mount } from '@vue/test-utils';
 import type { ProjectView, RunEvent, RunStatus, RunView } from '../api/types';
 import ProjectPage from './ProjectPage.vue';
-import { globalPlugins, json, stubApi } from '../test-utils';
+import { globalPlugins, json, runView, stubApi } from '../test-utils';
 
 // The game frame never loads in jsdom: stand in for the capture handshake and the canvas drawing.
 const capture = vi.hoisted(() => vi.fn());
@@ -34,9 +34,8 @@ class FakeEventSource {
 
 const ID = 'abcdefghijkl';
 
-function run(id: number, status: RunStatus, instruction = '躲陨石'): RunView {
-  return { id, projectId: ID, instruction, status, error: null, baseCommit: null, resultCommit: null,
-    createdAt: '2026-11-15T00:00:00Z', startedAt: null, finishedAt: null, steps: [] };
+function run(id: number, status: RunStatus, instruction = '躲陨石', extra: Partial<RunView> = {}): RunView {
+  return runView({ id, projectId: ID, instruction, status, ...extra });
 }
 
 function project(runs: RunView[], previewAvailable = false): ProjectView {
@@ -209,6 +208,100 @@ describe('ProjectPage', () => {
 
     expect(calls).toBeGreaterThanOrEqual(2);
     expect(w.find('iframe').exists()).toBe(true);
+  });
+
+  describe('going back to a version', () => {
+    const restoreBtn = (w: Awaited<ReturnType<typeof mountPage>>) => w.find('[data-test="restore"]');
+    const pick = async (w: Awaited<ReturnType<typeof mountPage>>, i: number) => {
+      await w.findAll('[data-test="run"]')[i].trigger('click');
+      await flushPromises();
+    };
+
+    it('offers the button only on a restorable version, disabled while a run is active', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+        json(project([run(5, 'SUCCEEDED', '躲陨石', { restorable: true }), run(6, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      expect(restoreBtn(w).exists()).toBe(false);
+      await pick(w, 0);
+      expect(restoreBtn(w).text()).toBe('回到这一版');
+      expect(restoreBtn(w).attributes('disabled')).toBeUndefined();
+
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+        json(project([run(5, 'SUCCEEDED', '躲陨石', { restorable: true }), run(6, 'RUNNING')], true))]]);
+      const busy = await mountPage();
+      await pick(busy, 0);
+      expect(restoreBtn(busy).attributes('disabled')).toBeDefined();
+    });
+
+    it('posts the restore, selects the new version and reloads the game', async () => {
+      const before = [run(5, 'SUCCEEDED', '躲陨石', { restorable: true }), run(6, 'SUCCEEDED', '加个最高分')];
+      const after = [{ ...before[0] }, { ...before[1], restorable: true },
+        run(7, 'SUCCEEDED', '回到第 1 版', { kind: 'RESTORE', restoredFrom: 5 })];
+      let restored = false;
+      const fetchMock = stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project(restored ? after : before, true))],
+        ['POST', /\/api\/projects\/abcdefghijkl\/runs\/5\/restore$/, () => { restored = true; return json({ projectId: ID, runId: 7 }, 201); }],
+      ]);
+      const w = await mountPage();
+      await pick(w, 0);
+      const src = w.find('iframe').attributes('src');
+
+      await restoreBtn(w).trigger('click');
+      await flushPromises();
+
+      expect(fetchMock.mock.calls.some(([url, init]) =>
+        url === '/api/projects/abcdefghijkl/runs/5/restore' && init?.method === 'POST')).toBe(true);
+      expect(lastSource().url).toBe('/api/runs/7/events');
+      expect(w.find('[data-test="run"][aria-pressed="true"]').text()).toBe('第 3 版（回到第 1 版）');
+      expect(w.find('iframe').attributes('src')).not.toBe(src);
+    });
+
+    it('shows why a restore was refused', async () => {
+      stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+          json(project([run(5, 'SUCCEEDED', '躲陨石', { restorable: true }), run(6, 'SUCCEEDED')], true))],
+        ['POST', /\/restore$/, () => json({ error: '正在生成新版本，完成后再回退' }, 409)],
+      ]);
+      const w = await mountPage();
+      await pick(w, 0);
+      await restoreBtn(w).trigger('click');
+      await flushPromises();
+      expect(w.find('[data-test="restore-error"]').text()).toBe('正在生成新版本，完成后再回退');
+    });
+
+    it('labels a restored version with the one it went back to', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'SUCCEEDED'),
+        run(7, 'SUCCEEDED', '回到第 1 版', { kind: 'RESTORE', restoredFrom: 5 })], true))]]);
+      const w = await mountPage();
+      expect(w.findAll('[data-test="run"]').map((v) => v.text())).toEqual(['第 1 版', '第 2 版', '第 3 版（回到第 1 版）']);
+    });
+
+    it('explains, on an old version without an archive, why it cannot be restored; nothing on the live one', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+        json(project([run(5, 'SUCCEEDED'), run(6, 'FAILED'), run(7, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      const note = () => w.find('[data-test="no-archive"]');
+      expect(note().exists()).toBe(false);
+      await pick(w, 1);
+      expect(note().exists()).toBe(false);
+      await pick(w, 0);
+      expect(note().text()).toBe('这一版是回退功能上线前生成的，没有留存构建产物，不能一键回到；可以用文字描述让 AI 改回去。');
+      expect(restoreBtn(w).exists()).toBe(false);
+    });
+
+    it('tells a restored version in one line', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), run(6, 'SUCCEEDED'),
+        run(7, 'SUCCEEDED', '回到第 1 版', { kind: 'RESTORE', restoredFrom: 5 })], true))]]);
+      const w = await mountPage();
+      lastSource().push({ seq: 1, type: 'RUN_STARTED', payload: { resumed: false } });
+      lastSource().push({ seq: 2, type: 'RUN_FINISHED', payload: { status: 'SUCCEEDED', commit: 'abc1234', restoredFrom: 5 } });
+      await flushPromises();
+      const story = w.find('[data-test="story"]');
+      expect(story.find('.entry .name').text()).toBe('回到第 1 版');
+      const entries = w.findAll('[data-test="story-entry"]');
+      expect(entries).toHaveLength(1);
+      expect(entries[0].text()).toContain('直接恢复了第 1 版的代码和游戏，没有重新生成，也没有消耗额度。');
+    });
   });
 
   it('closes the stream on unmount', async () => {

@@ -134,6 +134,16 @@ describe('story', () => {
     expect(cancelled.finished).toBe('CANCELLED');
   });
 
+  it('a restored version is one line: nothing was generated', () => {
+    const s = buildStory([ev('RUN_STARTED', { resumed: false }, 0),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc1234', restoredFrom: 5 }, 1)], { previewBase: null, restoredVersion: 2 });
+    expect(s.entries).toHaveLength(1);
+    expect(s.entries[0].lines).toEqual(['直接恢复了第 2 版的代码和游戏，没有重新生成，也没有消耗额度。']);
+    expect(s.entries[0].running).toBe(false);
+    expect(s.finished).toBe('SUCCEEDED');
+    expect(s.note).toBeNull();
+  });
+
   it('a step cut short by cancelling is not told as done', () => {
     const s = buildStory([step('CODE', 0), ev('FILE_CHANGED', { path: 'src/a.js' }, 4, 'claude'),
       ev('RUN_FINISHED', { status: 'CANCELLED', reason: 'cancelled' }, 10)], { previewBase: null, followUp: true });
