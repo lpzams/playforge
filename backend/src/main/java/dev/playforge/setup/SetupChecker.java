@@ -2,14 +2,18 @@ package dev.playforge.setup;
 
 import dev.playforge.common.CancellationToken;
 import dev.playforge.config.PlayforgeProperties;
+import dev.playforge.process.ExecResult;
 import dev.playforge.process.ProcessRunner;
+import dev.playforge.process.ProcessTimeoutException;
 import dev.playforge.sandbox.docker.CliDockerOps;
 import dev.playforge.sandbox.docker.DockerOps;
 import dev.playforge.sandbox.docker.EgressGateway;
+import dev.playforge.showcase.ShowcaseProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -28,7 +32,7 @@ import java.util.stream.Stream;
 
 /**
  * Checks the prerequisites of the current configuration (Docker, sandbox image, egress gateway, Claude token,
- * Codex credentials, workspace, web build). Only applicable checks are reported; each runs on its own virtual
+ * Codex credentials, workspace, web build, node for the showcase). Only applicable checks are reported; each runs on its own virtual
  * thread with a time limit, and a check that throws or hangs only fails itself. Never reveals the token's value.
  */
 @Service
@@ -40,11 +44,13 @@ public class SetupChecker {
     private final Function<String, String> env;
     private final DockerOps docker;
     private final Duration timeout;
+    private final ShowcaseProperties showcase;
+    private final Function<String, String> nodeVersion;
 
     @Autowired
-    public SetupChecker(PlayforgeProperties props, ProcessRunner runner) {
+    public SetupChecker(PlayforgeProperties props, ProcessRunner runner, ShowcaseProperties showcase) {
         this(props, System::getenv, new CliDockerOps(runner, props.sandbox().dockerCommand(), System::getenv),
-                Duration.ofSeconds(5));
+                Duration.ofSeconds(5), showcase, nodeVersion(runner));
     }
 
     /**
@@ -52,10 +58,36 @@ public class SetupChecker {
      * @param timeout limit of each check
      */
     public SetupChecker(PlayforgeProperties props, Function<String, String> env, DockerOps docker, Duration timeout) {
+        this(props, env, docker, timeout, null, node -> null);
+    }
+
+    /**
+     * @param showcase    the showcase settings (null = no node check)
+     * @param nodeVersion runs {@code <node> --version}: its output, or null when it can't be started or exits non-zero
+     */
+    public SetupChecker(PlayforgeProperties props, Function<String, String> env, DockerOps docker, Duration timeout,
+                        ShowcaseProperties showcase, Function<String, String> nodeVersion) {
         this.props = props;
         this.env = env;
         this.docker = docker;
         this.timeout = timeout;
+        this.showcase = showcase;
+        this.nodeVersion = nodeVersion;
+    }
+
+    /** The real {@code <node> --version}, through {@code runner} with a short timeout. */
+    public static Function<String, String> nodeVersion(ProcessRunner runner) {
+        return node -> {
+            List<String> out = new ArrayList<>();
+            try {
+                ExecResult r = runner.run(List.of(node, "--version"), Map.of(), null, Duration.ofSeconds(4),
+                        new CancellationToken(), out::add);
+                if (r.exitCode() != 0) return null;
+            } catch (UncheckedIOException | ProcessTimeoutException e) {
+                return null;
+            }
+            return out.stream().map(String::trim).filter(l -> !l.isEmpty()).findFirst().orElse("");
+        };
     }
 
     private record Outcome(boolean ok, String detail) {}
@@ -76,6 +108,7 @@ public class SetupChecker {
             if (usesEngine("codex")) others.add(submit(exec, codexSpec()));
             others.add(submit(exec, workspaceSpec()));
             others.add(submit(exec, webSpec()));
+            if (showcaseAvailable()) others.add(submit(exec, nodeSpec()));
 
             List<SetupReport.Check> checks = new ArrayList<>();
             if (dockerCheck != null) {
@@ -209,7 +242,23 @@ public class SetupChecker {
         });
     }
 
+    /** Adding a game to the showcase runs {@code node showcase/export.mjs}. */
+    private Spec nodeSpec() {
+        String node = showcase.nodeCommand();
+        return new Spec("node", "Node.js（加入作品展）",
+                "安装 Node.js 20+ 并确保后端进程的 PATH 里有 node，或在配置 playforge.showcase.node 指定 node 的完整路径",
+                () -> {
+                    String version = nodeVersion.apply(node);
+                    if (version == null) return new Outcome(false, "运行不了 " + node + "（加入作品展需要它）");
+                    return new Outcome(true, "Node.js " + (version.isBlank() ? "" : version + " ") + "可用（" + node + "）");
+                });
+    }
+
     // ---- plumbing ----
+
+    private boolean showcaseAvailable() {
+        return showcase != null && showcase.enabled() && Files.isRegularFile(showcase.scriptPath());
+    }
 
     private boolean usesEngine(String name) {
         PlayforgeProperties.Engines e = props.engines();
