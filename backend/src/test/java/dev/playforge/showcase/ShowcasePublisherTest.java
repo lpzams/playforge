@@ -49,7 +49,7 @@ class ShowcasePublisherTest {
                 "--add", "abc123"));
         assertThat(dirs).containsExactly(repo.toAbsolutePath().normalize());
         assertThat(p.slug()).isEqualTo("abc123");
-        assertThat(p.pushHint()).isEqualTo("git add showcase/site && git commit -m \"showcase: add 接金币\" && git push");
+        assertThat(p.pushHint()).isEqualTo("git add showcase/site\ngit commit -m \"showcase: add 接金币\"\ngit push");
         assertThat(p.siteUrl()).isEqualTo("https://lpzams.github.io/playforge/");
     }
 
@@ -61,7 +61,34 @@ class ShowcasePublisherTest {
         assertThat(commands.getFirst().getFirst()).isEqualTo("C:/node/node.exe");
         assertThat(commands.getFirst()).contains("http://localhost:8090");
         assertThat(p.siteUrl()).isEqualTo("https://example.org/x/");
-        assertThat(p.pushHint()).contains("showcase: add 名字带引号\"");
+        assertThat(p.pushHint()).contains("\"showcase: add 名字 带引号\"");
+    }
+
+    /** Three lines (no '&&', which Windows PowerShell 5.1 can't parse), nothing either shell could expand. */
+    @Test
+    void pushHintIsThreeLinesSafeInBashAndPowerShell() {
+        String[] lines = ShowcasePublisher.pushHint("p1", "躲陨石 v2_final-cut").split("\n");
+        assertThat(lines).containsExactly("git add showcase/site", "git commit -m \"showcase: add 躲陨石 v2_final-cut\"",
+                "git push");
+    }
+
+    @Test
+    void gameNameIsSanitisedInThePushHint() {
+        assertThat(ShowcasePublisher.pushHint("p1", "a$(rm -rf /)b")).contains("\"showcase: add a rm -rf b\"");
+        assertThat(ShowcasePublisher.pushHint("p1", "`whoami`游戏")).contains("\"showcase: add whoami 游戏\"");
+        assertThat(ShowcasePublisher.pushHint("p1", "x; rm -rf ~ | cat")).contains("\"showcase: add x rm -rf cat\"");
+        assertThat(ShowcasePublisher.pushHint("p1", "\"'引号'\" $HOME ${x} %PATH%")).contains("\"showcase: add 引号 HOME x PATH\"");
+        assertThat(ShowcasePublisher.pushHint("p1", "a\nb\tc")).contains("\"showcase: add a b c\"");
+        // nothing left: the project id stands in
+        assertThat(ShowcasePublisher.pushHint("abc123", "$();`|\"")).contains("\"showcase: add abc123\"");
+        assertThat(ShowcasePublisher.pushHint("abc123", "   ")).contains("\"showcase: add abc123\"");
+        for (String evil : new String[]{"$(id)", "`id`", "a;b", "a|b", "a&b", "'a'", "\"a\"", "$x", "a>b", "a<b", "(a)",
+                "{a}", "a\\b", "@a", "#a", "a’b“c”", "a–b"}) {
+            String[] lines = ShowcasePublisher.pushHint("p", evil).split("\n");
+            assertThat(lines).hasSize(3);
+            String message = lines[1].substring("git commit -m \"".length(), lines[1].length() - 1);
+            assertThat(message).as(evil).matches("showcase: add [\\p{L}\\p{Nd} _-]+");
+        }
     }
 
     @Test

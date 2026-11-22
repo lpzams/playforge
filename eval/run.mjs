@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { summarizeRun, aggregate, renderMarkdown, outage } from './metrics.mjs';
+import { summarizeRun, aggregate, renderMarkdown, outage, finishedNow } from './metrics.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) =>
@@ -115,9 +115,10 @@ if (!args['report-only']) {
     while (queue.length && !stopped) {
       const p = queue.shift();
       try {
+        const before = load(p.id);
         await evaluate(p);
         const d = load(p.id);
-        if (d?.run && TERMINAL.has(d.run.status) && d.events) {
+        if (finishedNow(before, d)) { // results finished by an earlier invocation must not trip the breaker
           failures.push(summarizeRun(d.meta, d.run, d.events).failure);
           stopped ??= outage(failures);
         }

@@ -29,6 +29,7 @@ public class RunExports {
 
     static final String NOT_SUCCEEDED = "这一版没有生成成功，没有可下载的内容";
     static final String NO_BUILD = "这一版没有留存构建产物，无法下载可直接玩的版本";
+    static final String NO_SOURCE = "这一版的代码不存在了";
     static final String HOW_TO = "如何运行.txt";
 
     private static final Set<String> EXCLUDED_DIRS = Set.of("node_modules", "dist", ".git");
@@ -79,18 +80,23 @@ public class RunExports {
 
     /**
      * @throws NoSuchElementException  unknown project or run, or the run belongs to another project
-     * @throws ExportRefusedException  the run did not succeed
+     * @throws ExportRefusedException  the run did not succeed, or its workspace or commit is gone
      */
     public Download source(String projectId, long runId) {
         Located v = locate(projectId, runId);
         Path ws = props.workspaceDir().resolve(projectId);
         String commit = v.run().getResultCommit();
+        // Checked before anything is streamed: once the headers are out, a failure can only cut the zip short.
+        try (GitWorkspace git = GitWorkspace.openExisting(ws).orElseThrow(() -> new ExportRefusedException(NO_SOURCE))) {
+            if (!git.hasCommit(commit)) throw new ExportRefusedException(NO_SOURCE);
+        }
         return new Download(v.name() + "-第" + v.number() + "版-源码.zip",
                 "playforge-" + projectId + "-v" + v.number() + "-source.zip", out -> {
             try (ZipOutputStream zip = new ZipOutputStream(out, StandardCharsets.UTF_8);
-                 GitWorkspace git = GitWorkspace.openOrInit(ws)) {
+                 GitWorkspace git = GitWorkspace.openExisting(ws).orElseThrow(() -> new IOException("workspace gone: " + ws))) {
                 git.forEachFile(commit, (path, content) -> {
-                    if (!excluded(path)) put(zip, path, content);
+                    // the game's own 如何运行.txt would be a duplicate entry, which breaks the zip: ours replaces it
+                    if (!excluded(path) && !path.equals(HOW_TO)) put(zip, path, content);
                 });
                 putText(zip, HOW_TO, SOURCE_README);
             }
@@ -167,9 +173,10 @@ public class RunExports {
         return props.previewDir().resolve(projectId);
     }
 
-    private static boolean excluded(String path) {
-        for (String segment : path.split("/")) if (EXCLUDED_DIRS.contains(segment)) return true;
-        return false;
+    /** Same rule as TarSync: only the top-level node_modules/, dist/ and .git/ directories are left out. */
+    static boolean excluded(String path) {
+        int slash = path.indexOf('/');
+        return slash > 0 && EXCLUDED_DIRS.contains(path.substring(0, slash));
     }
 
     private static void put(ZipOutputStream zip, String path, InputStream content) throws IOException {

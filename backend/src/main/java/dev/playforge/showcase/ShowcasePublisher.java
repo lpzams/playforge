@@ -59,9 +59,19 @@ public class ShowcasePublisher {
         if (o.exitCode() != 0) {
             throw new ShowcaseFailedException("加入作品展失败（导出脚本退出码 " + o.exitCode() + "）", tail(o.output()));
         }
-        String name = gameName.replace("\"", "");
-        String hint = "git add showcase/site && git commit -m \"showcase: add " + name + "\" && git push";
-        return new Published(projectId, hint, props.site());
+        return new Published(projectId, pushHint(projectId, gameName), props.site());
+    }
+
+    /**
+     * The commands the user copies to publish the site: one per line, since Windows PowerShell 5.1 (the default
+     * Windows shell) can't parse {@code &&}. The game name comes from the user's prompt, so it is cut down to
+     * letters, digits, spaces, '-' and '_': inside the double quotes nothing is left for bash or PowerShell to expand.
+     */
+    static String pushHint(String projectId, String gameName) {
+        String name = (gameName == null ? "" : gameName).replaceAll("[^\\p{L}\\p{Nd} _-]+", " ")
+                .replaceAll(" {2,}", " ").strip();
+        if (name.isEmpty()) name = projectId;
+        return "git add showcase/site\ngit commit -m \"showcase: add " + name + "\"\ngit push";
     }
 
     /** The port this server listens on; the script reads the project through the API. */

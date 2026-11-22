@@ -55,6 +55,30 @@ public final class GitWorkspace implements AutoCloseable {
         }
     }
 
+    /** The repository in {@code dir}, or empty when there is none. Unlike {@link #openOrInit} it creates nothing. */
+    public static Optional<GitWorkspace> openExisting(Path dir) {
+        if (!Files.isDirectory(dir.resolve(".git"))) return Optional.empty();
+        try {
+            return Optional.of(new GitWorkspace(Git.open(dir.toFile())));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Whether {@code commit} resolves to a commit object that is actually in this repository. */
+    public boolean hasCommit(String commit) {
+        if (commit == null) return false;
+        Repository repo = git.getRepository();
+        try (RevWalk walk = new RevWalk(repo)) {
+            ObjectId id = repo.resolve(commit);
+            if (id == null) return false;
+            walk.parseCommit(id);
+            return true;
+        } catch (IOException | org.eclipse.jgit.errors.RevisionSyntaxException e) {
+            return false; // missing object, not a commit, or not a revision at all
+        }
+    }
+
     public Optional<String> head() {
         try {
             ObjectId id = git.getRepository().resolve("HEAD");

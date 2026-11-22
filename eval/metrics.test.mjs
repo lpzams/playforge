@@ -1,7 +1,7 @@
 // Run: node --test eval/metrics.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeRun, aggregate, failureReason, renderMarkdown, outage } from './metrics.mjs';
+import { summarizeRun, aggregate, failureReason, renderMarkdown, outage, finishedNow } from './metrics.mjs';
 
 const T0 = Date.parse('2026-11-21T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -116,4 +116,20 @@ test('the markdown report states the headline numbers', () => {
   assert.match(md, /成功率.*100%/);
   assert.match(md, /AI 试玩/);
   assert.match(md, /贪吃蛇/);
+});
+
+test('only runs that finish during this invocation feed the outage check', () => {
+  const done = (status) => ({ run: { status }, events: [] });
+  const started = { runId: 7 }; // created earlier, still going
+  // finished in an earlier invocation and skipped now: does not count
+  assert.equal(finishedNow(done('FAILED'), done('FAILED')), false);
+  assert.equal(finishedNow(done('SUCCEEDED'), done('SUCCEEDED')), false);
+  // finished now: a fresh prompt, or a run an earlier invocation left going
+  assert.equal(finishedNow(null, done('FAILED')), true);
+  assert.equal(finishedNow(started, done('SUCCEEDED')), true);
+  assert.equal(finishedNow({ run: { status: 'RUNNING' } }, done('CANCELLED')), true);
+  // not finished (or its events are missing): nothing to count
+  assert.equal(finishedNow(null, started), false);
+  assert.equal(finishedNow(null, null), false);
+  assert.equal(finishedNow(null, { run: { status: 'FAILED' } }), false);
 });

@@ -177,6 +177,78 @@ class ExportApiTest {
                 .contains("filename*=UTF-8''" + encoded("接金币小游戏-第2版-源码.zip"));
     }
 
+    /** One SUCCEEDED version whose commit holds exactly {@code files}. */
+    record Single(String projectId, long runId, Path workspace) {}
+
+    Single projectWith(Map<String, String> files) throws Exception {
+        String projectId = store.createProject("打砖块", "打砖块").getId();
+        Path ws = props.workspaceDir().resolve(projectId);
+        long runId = store.createRun(projectId, "v1").getId();
+        String commit;
+        try (GitWorkspace git = GitWorkspace.openOrInit(ws)) {
+            for (Map.Entry<String, String> e : files.entrySet()) {
+                Path f = ws.resolve(e.getKey());
+                Files.createDirectories(f.getParent());
+                Files.writeString(f, e.getValue());
+            }
+            commit = git.commitAll("v1");
+        }
+        store.finishRun(runId, RunStatus.SUCCEEDED, null, commit);
+        return new Single(projectId, runId, ws);
+    }
+
+    /** Same rule as TarSync: only the top-level node_modules/, dist/ and .git/ are left out. */
+    @Test
+    void sourceZipLeavesOutOnlyTopLevelBuildDirectories() throws Exception {
+        Single s = projectWith(Map.of(
+                "index.html", "x",
+                "dist/bundle.js", "built",
+                "node_modules/vite/index.js", "dep",
+                "src/dist/helpers.js", "mine",
+                "src/node_modules/local.js", "mine too",
+                "dist.txt", "a file, not the directory"));
+        MvcResult r = download(s.projectId(), s.runId(), "source.zip");
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        assertThat(unzip(r.getResponse().getContentAsByteArray()).keySet()).containsExactlyInAnyOrder(
+                "index.html", "src/dist/helpers.js", "src/node_modules/local.js", "dist.txt", "如何运行.txt");
+    }
+
+    /** A game that ships its own 如何运行.txt must not produce a duplicate zip entry (which breaks the stream). */
+    @Test
+    void sourceZipWithTheGamesOwnHowToFileIsStillValid() throws Exception {
+        Single s = projectWith(Map.of("index.html", "x", "如何运行.txt", "the game's own", "docs/如何运行.txt", "nested"));
+        MvcResult r = download(s.projectId(), s.runId(), "source.zip");
+        assertThat(r.getResponse().getStatus()).isEqualTo(200);
+        Map<String, String> files = unzip(r.getResponse().getContentAsByteArray());
+        assertThat(files.keySet()).containsExactlyInAnyOrder("index.html", "如何运行.txt", "docs/如何运行.txt");
+        assertThat(files.get("如何运行.txt")).contains("npm install && npm run dev");
+        assertThat(files.get("docs/如何运行.txt")).isEqualTo("nested");
+    }
+
+    /** Checked before any byte is sent, and nothing is created on disk. */
+    @Test
+    void sourceZipOfAVersionWhoseWorkspaceIsGoneIs409() throws Exception {
+        String projectId = store.createProject("打砖块", "打砖块").getId();
+        Path ws = props.workspaceDir().resolve(projectId);
+        long runId = store.createRun(projectId, "v1").getId();
+        store.finishRun(runId, RunStatus.SUCCEEDED, null, "0123456789abcdef0123456789abcdef01234567");
+        assertThat(ws).doesNotExist();
+        mvc.perform(get("/api/projects/" + projectId + "/runs/" + runId + "/source.zip"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("这一版的代码不存在了"));
+        assertThat(ws).doesNotExist();
+    }
+
+    @Test
+    void sourceZipOfAVersionWhoseCommitIsGoneIs409() throws Exception {
+        Single s = projectWith(Map.of("index.html", "x"));
+        long gone = store.createRun(s.projectId(), "v2").getId();
+        store.finishRun(gone, RunStatus.SUCCEEDED, null, "0123456789abcdef0123456789abcdef01234567");
+        mvc.perform(get("/api/projects/" + s.projectId() + "/runs/" + gone + "/source.zip"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("这一版的代码不存在了"));
+    }
+
     // ---- game.zip ----
 
     @Test
@@ -251,7 +323,7 @@ class ExportApiTest {
         assertThat(j.get("added").asBoolean()).isTrue();
         assertThat(j.get("slug").asText()).isEqualTo(f.projectId());
         assertThat(j.get("pushHint").asText())
-                .isEqualTo("git add showcase/site && git commit -m \"showcase: add 接金币小游戏\" && git push");
+                .isEqualTo("git add showcase/site\ngit commit -m \"showcase: add 接金币小游戏\"\ngit push");
         assertThat(j.get("siteUrl").asText()).isEqualTo("https://lpzams.github.io/playforge/");
 
         assertThat(runner.commands).hasSize(1);
@@ -261,6 +333,24 @@ class ExportApiTest {
         assertThat(cmd).noneMatch(a -> a.contains("\""));
         assertThat(runner.dirs.getFirst()).isEqualTo(SCRIPT.getParent().getParent());
         assertThat(runner.timeouts.getFirst()).isEqualTo(Duration.ofMinutes(2));
+    }
+
+    /** The page disables the button while a run is going; the server refuses too. */
+    @Test
+    void publishWhileANewVersionIsBeingGeneratedIs409() throws Exception {
+        Fixture f = project();
+        long queued = store.createRun(f.projectId(), "加个最高分").getId();
+        mvc.perform(post("/api/projects/" + f.projectId() + "/publish"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("正在生成新版本，完成后再加入作品展"));
+        store.markRunStarted(queued, null);
+        mvc.perform(post("/api/projects/" + f.projectId() + "/publish"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("正在生成新版本，完成后再加入作品展"));
+        assertThat(runner.commands).isEmpty();
+
+        store.finishRun(queued, RunStatus.FAILED, "boom", null);
+        mvc.perform(post("/api/projects/" + f.projectId() + "/publish")).andExpect(status().isOk());
     }
 
     @Test
