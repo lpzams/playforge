@@ -3,6 +3,7 @@ package dev.playforge.api;
 import dev.playforge.export.ExportRefusedException;
 import dev.playforge.export.RunExports;
 import dev.playforge.run.Project;
+import dev.playforge.run.RunStatus;
 import dev.playforge.run.RunStore;
 import dev.playforge.showcase.ShowcasePublisher;
 import jakarta.servlet.http.HttpServletResponse;
@@ -24,6 +25,7 @@ import java.util.Map;
 public class ExportController {
 
     static final String NOT_PLAYABLE = "这个项目还没有可玩的版本，不能加入作品展";
+    static final String BUSY = "正在生成新版本，完成后再加入作品展";
 
     private final RunExports exports;
     private final ShowcasePublisher showcase;
@@ -54,6 +56,9 @@ public class ExportController {
     public Map<String, Object> publish(@PathVariable String projectId) {
         Project project = store.getProject(projectId);
         showcase.checkAvailable();
+        boolean busy = store.listRuns(projectId).stream()
+                .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
+        if (busy) throw new ConflictException(BUSY);
         if (!exports.playable(projectId)) throw new ConflictException(NOT_PLAYABLE);
         ShowcasePublisher.Published p = showcase.publish(projectId, exports.gameName(project));
         Map<String, Object> body = new LinkedHashMap<>();

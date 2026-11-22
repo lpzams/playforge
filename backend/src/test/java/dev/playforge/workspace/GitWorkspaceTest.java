@@ -29,6 +29,28 @@ class GitWorkspaceTest {
     }
 
     @Test
+    void openExistingCreatesNothingAndChecksCommits() throws Exception {
+        Path missing = dir.resolve("missing");
+        assertThat(GitWorkspace.openExisting(missing)).isEmpty();
+        assertThat(missing).doesNotExist();
+        Files.createDirectories(missing);
+        assertThat(GitWorkspace.openExisting(missing)).isEmpty(); // a directory without a repo
+        assertThat(missing.resolve(".git")).doesNotExist();
+
+        String hash;
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "hello");
+            hash = ws.commitAll("first");
+        }
+        try (GitWorkspace ws = GitWorkspace.openExisting(dir).orElseThrow()) {
+            assertThat(ws.hasCommit(hash)).isTrue();
+            assertThat(ws.hasCommit("0123456789abcdef0123456789abcdef01234567")).isFalse();
+            assertThat(ws.hasCommit("no-such-ref")).isFalse();
+            assertThat(ws.hasCommit(null)).isFalse();
+        }
+    }
+
+    @Test
     void diffIncludesUntracked() throws Exception {
         try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
             Files.writeString(dir.resolve("a.txt"), "hello");
