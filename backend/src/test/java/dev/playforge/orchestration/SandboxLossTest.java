@@ -13,6 +13,7 @@ import dev.playforge.run.StepStatus;
 import dev.playforge.run.StepType;
 import dev.playforge.sandbox.Sandbox;
 import dev.playforge.sandbox.SandboxProvider;
+import dev.playforge.sandbox.docker.DockerUnavailableException;
 import dev.playforge.sandbox.local.LocalSandboxProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static dev.playforge.orchestration.ScriptedEngine.text;
@@ -43,6 +45,12 @@ class SandboxLossTest {
     /** One flag per sandbox handed out; a test kills one by setting it to false. */
     static final List<AtomicBoolean> SANDBOXES = new CopyOnWriteArrayList<>();
     static final List<String> LOG = new CopyOnWriteArrayList<>();
+    /** Acquires after the first that fail as if Docker Desktop were still restarting. */
+    static final AtomicInteger UNAVAILABLE = new AtomicInteger();
+    /** Runs when the first sandbox is closed (after it died), before the run reacts to the loss. */
+    static volatile Runnable onFirstClose;
+    /** The orchestrator's configured Docker wait, before the tests shorten it. */
+    static List<Duration> configuredWait;
 
     @TestConfiguration
     static class DyingSandboxConfig {
@@ -50,6 +58,10 @@ class SandboxLossTest {
         @Primary
         SandboxProvider dyingSandboxProvider(LocalSandboxProvider local) {
             return projectId -> {
+                if (!SANDBOXES.isEmpty() && UNAVAILABLE.getAndDecrement() > 0) {
+                    LOG.add("unavailable");
+                    throw new DockerUnavailableException("Docker is not available");
+                }
                 Sandbox inner = local.acquire(projectId);
                 AtomicBoolean alive = new AtomicBoolean(true);
                 SANDBOXES.add(alive);
@@ -71,6 +83,8 @@ class SandboxLossTest {
                     @Override public void close() {
                         LOG.add("close " + n);
                         inner.close();
+                        Runnable hook = onFirstClose;
+                        if (n == 1 && hook != null) hook.run();
                     }
                 };
             };
@@ -91,12 +105,31 @@ class SandboxLossTest {
         playtester.reset();
         SANDBOXES.clear();
         LOG.clear();
+        UNAVAILABLE.set(0);
+        onFirstClose = null;
+        if (configuredWait == null) configuredWait = orchestrator.dockerWait;
+        orchestrator.dockerWait = List.of(Duration.ofMillis(10), Duration.ofMillis(20), Duration.ofMillis(30));
     }
 
     Run run() {
+        return run(new CancellationToken());
+    }
+
+    Run run(CancellationToken token) {
         Run run = store.createRun(store.createProject("t", "p").getId(), "p");
-        orchestrator.execute(run.getId(), new CancellationToken());
+        orchestrator.execute(run.getId(), token);
         return store.getRun(run.getId());
+    }
+
+    void coderKillsItsSandbox() {
+        scriptedCoder.script.add((r, s, k, c) -> {
+            SANDBOXES.getLast().set(false);
+            throw new IllegalStateException("No such container");
+        });
+    }
+
+    void assertNoStepLeftRunning(Run run) {
+        assertThat(store.listSteps(run.getId())).extracting(s -> s.getStatus()).doesNotContain(StepStatus.RUNNING);
     }
 
     @Test
@@ -132,6 +165,94 @@ class SandboxLossTest {
         assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
         assertThat(run.getError()).startsWith("sandbox lost");
         assertThat(SANDBOXES).hasSize(1 + RunOrchestrator.MAX_SANDBOX_REPLACEMENTS);
+        assertNoStepLeftRunning(run);
+    }
+
+    @Test
+    void theConfiguredDockerWaitAddsUpToAboutThreeMinutes() {
+        Duration total = configuredWait.stream().reduce(Duration.ZERO, Duration::plus);
+        assertThat(total).isBetween(Duration.ofMinutes(2), Duration.ofMinutes(4));
+    }
+
+    @Test
+    void aReplacementWaitsForDockerToComeBack() {
+        coderKillsItsSandbox();
+        UNAVAILABLE.set(2); // Docker Desktop is still restarting for the first two attempts
+        Run run = run();
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(LOG).containsSubsequence("acquire 1", "close 1", "unavailable", "unavailable", "acquire 2");
+        assertThat(store.listSteps(run.getId())).filteredOn(s -> s.getType() == StepType.CODE)
+                .extracting(s -> s.getStatus()).containsOnly(StepStatus.DONE);
+        List<RunEvent> all = events.history(run.getId(), 0);
+        assertThat(all).anyMatch(e -> e.type() == RunEventType.LOG
+                && String.valueOf(e.payload().get("message")).contains("等待 Docker 恢复"));
+        assertThat(all).filteredOn(e -> e.type() == RunEventType.STEP_STARTED)
+                .anyMatch(e -> Boolean.TRUE.equals(e.payload().get("resume")));
+    }
+
+    @Test
+    void dockerThatNeverComesBackFailsTheRunAndTheStep() {
+        coderKillsItsSandbox();
+        UNAVAILABLE.set(1000);
+        Run run = run();
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.getError()).startsWith("sandbox lost");
+        assertThat(SANDBOXES).hasSize(1);
+        assertThat(LOG.stream().filter("unavailable"::equals)).hasSize(orchestrator.dockerWait.size() + 1);
+        assertNoStepLeftRunning(run);
+        assertThat(events.history(run.getId(), 0)).anyMatch(e -> e.type() == RunEventType.STEP_FINISHED
+                && "FAILED".equals(String.valueOf(e.payload().get("status"))));
+    }
+
+    @Test
+    void aShutdownThatKillsTheSandboxLeavesTheRunForRecovery() {
+        CancellationToken token = new CancellationToken();
+        coderKillsItsSandbox();
+        onFirstClose = token::shutdown; // the process is stopping: it killed the containers
+        Run run = run(token);
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.RUNNING);
+        assertThat(SANDBOXES).hasSize(1);
+        assertThat(store.listSteps(run.getId())).filteredOn(s -> s.getType() == StepType.CODE)
+                .extracting(s -> s.getStatus()).containsOnly(StepStatus.RUNNING);
+    }
+
+    @Test
+    void aUserCancelDuringASandboxLossCancelsTheRun() {
+        CancellationToken token = new CancellationToken();
+        coderKillsItsSandbox();
+        onFirstClose = token::cancel;
+        Run run = run(token);
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(SANDBOXES).hasSize(1);
+        assertNoStepLeftRunning(run);
+    }
+
+    @Test
+    void aUserCancelWhileWaitingForDockerCancelsTheRun() {
+        CancellationToken token = new CancellationToken();
+        coderKillsItsSandbox();
+        UNAVAILABLE.set(1000);
+        orchestrator.dockerWait = List.of(Duration.ofSeconds(30));
+        // Cancel shortly after the first failed attempt, while the run waits before the next one.
+        Thread.ofVirtual().start(() -> {
+            try {
+                for (int i = 0; i < 200 && !LOG.contains("unavailable"); i++) Thread.sleep(10);
+                Thread.sleep(50);
+            } catch (InterruptedException ignored) {
+                // cancel anyway
+            }
+            token.cancel();
+        });
+        long t0 = System.nanoTime();
+        Run run = run(token);
+
+        assertThat(Duration.ofNanos(System.nanoTime() - t0)).isLessThan(Duration.ofSeconds(10));
+        assertThat(run.getStatus()).isEqualTo(RunStatus.CANCELLED);
+        assertNoStepLeftRunning(run);
     }
 
     @Test

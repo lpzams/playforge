@@ -74,6 +74,12 @@ public class RunOrchestrator {
     private static final Logger log = LoggerFactory.getLogger(RunOrchestrator.class);
     /** New sandboxes a run may move to after its container died, before it gives up. */
     static final int MAX_SANDBOX_REPLACEMENTS = 2;
+    /**
+     * Pauses between attempts to get a replacement sandbox while Docker is unavailable (Docker Desktop's VM
+     * restarting takes a minute or two); when they are spent the run gives up.
+     */
+    @org.springframework.beans.factory.annotation.Value("${playforge.orchestration.docker-wait:5s,10s,20s,30s,30s,30s,30s,30s}")
+    List<Duration> dockerWait = List.of();
 
     /** Append the art direction to coder prompts (off only to measure its effect with the evaluation). */
     @org.springframework.beans.factory.annotation.Value("${playforge.prompt.art-direction:true}")
@@ -136,7 +142,20 @@ public class RunOrchestrator {
 
             Instant execStart = Instant.now();
             for (int replacements = 0; ; replacements++) {
-                try (Sandbox sandbox = sandboxes.acquire(run.getProjectId())) {
+                Sandbox acquired;
+                if (replacements == 0) {
+                    acquired = sandboxes.acquire(run.getProjectId());
+                } else {
+                    try {
+                        acquired = acquireAfterLoss(runId, run.getProjectId(), cancel);
+                    } catch (DockerGoneException e) {
+                        String reason = "sandbox lost and Docker did not come back: " + e.getMessage();
+                        failOpenStep(runId, reason);
+                        finish(runId, RunStatus.FAILED, reason, null);
+                        return;
+                    }
+                }
+                try (Sandbox sandbox = acquired) {
                     try {
                         sandbox.syncIn(hostDir);
                     } catch (RuntimeException e) {
@@ -148,8 +167,12 @@ public class RunOrchestrator {
                 } catch (SandboxLostException e) {
                     // The container died under us (e.g. Docker Desktop restarted). Steps are on record, so a new
                     // sandbox picks up at the interrupted step: the planner resumes the step that is still RUNNING.
+                    // A shutdown kills the containers too: then the run must stay RUNNING for RunRecovery.
+                    cancel.throwIfCancelled();
                     if (replacements >= MAX_SANDBOX_REPLACEMENTS) {
-                        finish(runId, RunStatus.FAILED, "sandbox lost " + (replacements + 1) + " times: " + e.getMessage(), null);
+                        String reason = "sandbox lost " + (replacements + 1) + " times: " + e.getMessage();
+                        failOpenStep(runId, reason);
+                        finish(runId, RunStatus.FAILED, reason, null);
                         return;
                     }
                     log.warn("run {}: sandbox lost ({}); continuing in a new one", runId, e.getMessage());
@@ -162,11 +185,57 @@ public class RunOrchestrator {
                 // Leave the run and its interrupted step RUNNING so RunRecovery resumes them on next start.
                 log.info("run {} interrupted by shutdown; will resume on restart", runId);
             } else {
+                failOpenStep(runId, "cancelled"); // cancelled between steps, e.g. while its sandbox was replaced
                 finish(runId, RunStatus.CANCELLED, "cancelled", null);
             }
         } catch (RuntimeException e) {
             log.error("run {} crashed", runId, e);
             finish(runId, RunStatus.FAILED, "internal error: " + e.getMessage(), null);
+        }
+    }
+
+    /** Docker stayed unavailable for the whole {@link #dockerWait} after a sandbox was lost. */
+    private static final class DockerGoneException extends RuntimeException {
+        DockerGoneException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Gets the replacement for a lost sandbox. The loss usually means Docker itself went away (Docker Desktop's
+     * VM restarting), so acquire failures are part of the same outage: retry on {@link #dockerWait} until it is
+     * back. Cancellation (user or shutdown) ends the wait with {@link CancelledException}.
+     */
+    private Sandbox acquireAfterLoss(long runId, String projectId, CancellationToken cancel) {
+        for (int attempt = 0; ; attempt++) {
+            cancel.throwIfCancelled();
+            RuntimeException failure;
+            try {
+                return sandboxes.acquire(projectId);
+            } catch (CancelledException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                failure = e;
+            }
+            if (attempt >= dockerWait.size()) {
+                Duration waited = dockerWait.stream().reduce(Duration.ZERO, Duration::plus);
+                throw new DockerGoneException("waited " + waited.toSeconds() + "s, last error: " + failure.getMessage(), failure);
+            }
+            Duration pause = dockerWait.get(attempt);
+            log.warn("run {}: no replacement sandbox ({}); retrying in {}", runId, failure.getMessage(), pause);
+            events.publish(runId, RunEventType.LOG, SYSTEM, redactor.redact(mapOf("message",
+                    "等待 Docker 恢复…（" + pause.toSeconds() + " 秒后重试）", "error", failure.getMessage())));
+            sleep(pause, cancel);
+        }
+    }
+
+    /** Fails the step a run left RUNNING when the run ends without it (it was interrupted and won't resume). */
+    private void failOpenStep(long runId, String reason) {
+        for (Step s : store.listSteps(runId)) {
+            if (s.getStatus() != StepStatus.RUNNING) continue;
+            store.failStep(s.getId(), reason);
+            events.publish(runId, RunEventType.STEP_FINISHED, SYSTEM,
+                    mapOf("stepId", s.getId(), "status", StepStatus.FAILED, "error", reason));
         }
     }
 
