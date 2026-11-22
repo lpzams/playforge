@@ -1,4 +1,4 @@
-import type { Created, ProjectView, RunStatus, RunView, SetupView } from './types';
+import type { Created, ProjectView, PublishResult, RunStatus, RunView, SetupView } from './types';
 import type { MarkupPayload } from '../markup/markup';
 
 export class ApiError extends Error {
@@ -39,6 +39,11 @@ export const api = {
   getRun: (runId: number) => request<RunView>('GET', `/api/runs/${runId}`),
   restoreRun: (projectId: string, runId: number) =>
     request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/restore`),
+  /** Plain GET links: the browser downloads the zip of one version (source code / built game). */
+  sourceZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/source.zip`,
+  gameZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/game.zip`,
+  /** Exports the playable game into showcase/site; committing and pushing is left to the user. */
+  publish: (projectId: string) => request<PublishResult>('POST', `/api/projects/${encodeURIComponent(projectId)}/publish`),
   cancelRun: (runId: number) => request<void>('POST', `/api/runs/${runId}/cancel`),
   getSetup: () => request<SetupView>('GET', '/api/setup'),
 };

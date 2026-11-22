@@ -75,6 +75,25 @@ describe('api client', () => {
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
   });
 
+  it('download links point at the version zips', () => {
+    expect(api.sourceZipUrl('abcdefghijkl', 4)).toBe('/api/projects/abcdefghijkl/runs/4/source.zip');
+    expect(api.gameZipUrl('abcdefghijkl', 4)).toBe('/api/projects/abcdefghijkl/runs/4/game.zip');
+  });
+
+  it('publish posts and returns the result; a failure carries the server reason', async () => {
+    const body = { added: true, slug: 'abcdefghijkl', pushHint: 'git add showcase/site', siteUrl: 'https://example.com/' };
+    const fetchMock = respond(200, body);
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.publish('abcdefghijkl')).toEqual(body);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/abcdefghijkl/publish');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    vi.stubGlobal('fetch', respond(409, { error: '这个项目还没有可玩的版本' }));
+    const err = await api.publish('abcdefghijkl').catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe('这个项目还没有可玩的版本');
+  });
+
   it('isActive', () => {
     expect(isActive('QUEUED')).toBe(true);
     expect(isActive('RUNNING')).toBe(true);

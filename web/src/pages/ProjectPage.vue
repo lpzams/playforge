@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { api, isActive } from '../api/client';
 import { openRunStream, type RunStream } from '../api/events';
-import type { ProjectView, RunEvent, RunView } from '../api/types';
+import type { ProjectView, PublishResult, RunEvent, RunView } from '../api/types';
 import { duration } from '../story/story';
 import Composer from '../components/Composer.vue';
 import GameStage from '../components/GameStage.vue';
@@ -167,6 +167,48 @@ async function restore() {
   }
 }
 
+// Download menu: the source code / the built game of the version being looked at.
+const downloadOpen = ref(false);
+const downloadBox = ref<HTMLElement | null>(null);
+const downloadable = computed(() => selected.value?.status === 'SUCCEEDED');
+watch(selectedRunId, () => { downloadOpen.value = false; });
+function onDocPointer(e: Event) {
+  if (downloadOpen.value && downloadBox.value && !downloadBox.value.contains(e.target as Node)) downloadOpen.value = false;
+}
+function onDocKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') downloadOpen.value = false;
+}
+
+// Adding to the showcase: the server exports the game into showcase/site; committing and pushing stays with the user.
+const publishing = ref(false);
+const published = ref<PublishResult | null>(null);
+const publishError = ref('');
+const copied = ref(false);
+
+async function publish() {
+  publishing.value = true;
+  publishError.value = '';
+  published.value = null;
+  copied.value = false;
+  try {
+    published.value = await api.publish(props.id);
+  } catch (e) {
+    publishError.value = (e as Error).message;
+  } finally {
+    publishing.value = false;
+  }
+}
+
+async function copyHint() {
+  if (!published.value || !navigator.clipboard) return;
+  try {
+    await navigator.clipboard.writeText(published.value.pushHint);
+    copied.value = true;
+  } catch {
+    // clipboard refused (not focused / not allowed): the command is still there to select by hand
+  }
+}
+
 async function cancel() {
   if (!latest.value) return;
   try {
@@ -177,8 +219,14 @@ async function cancel() {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  void load();
+  document.addEventListener('pointerdown', onDocPointer);
+  document.addEventListener('keydown', onDocKey);
+});
 onUnmounted(() => {
+  document.removeEventListener('pointerdown', onDocPointer);
+  document.removeEventListener('keydown', onDocKey);
   stream?.close();
   if (poll) clearInterval(poll);
 });
@@ -201,21 +249,63 @@ onUnmounted(() => {
         <h1>{{ name }}</h1>
         <div class="meta">{{ meta }}</div>
       </div>
-      <div v-if="project.previewAvailable" class="actions">
-        <button v-if="marking" type="button" class="pill plain" data-test="markup-stop" @click="stopMarking">退出圈选</button>
+      <div class="actions">
+        <template v-if="project.previewAvailable">
+          <button v-if="marking" type="button" class="pill plain" data-test="markup-stop" @click="stopMarking">退出圈选</button>
+          <button
+            v-else-if="!active"
+            type="button"
+            class="pill plain"
+            data-test="markup-start"
+            :disabled="capturing"
+            @click="startMarking"
+          >圈选修改</button>
+          <button type="button" class="pill plain" :disabled="!!marking" @click="stage?.reload()">重新开始</button>
+          <button type="button" class="pill plain" @click="stage?.fullscreen()">全屏</button>
+          <a class="pill tonal" :href="`/preview/${project.id}/`" target="_blank" rel="noopener">新窗口</a>
+        </template>
+        <div ref="downloadBox" class="download">
+          <button
+            type="button"
+            class="pill plain"
+            data-test="download"
+            aria-haspopup="menu"
+            :aria-expanded="downloadOpen"
+            :disabled="!selected"
+            @click="downloadOpen = !downloadOpen"
+          >下载</button>
+          <div v-if="downloadOpen && selected" class="menu" role="menu" data-test="download-menu">
+            <template v-if="downloadable">
+              <a class="menu-item" role="menuitem" data-test="download-source" :href="api.sourceZipUrl(project.id, selected.id)" download @click="downloadOpen = false">下载源码（zip）</a>
+              <a class="menu-item" role="menuitem" data-test="download-game" :href="api.gameZipUrl(project.id, selected.id)" download @click="downloadOpen = false">下载可直接玩的版本（zip）</a>
+            </template>
+            <template v-else>
+              <span class="menu-item off" role="menuitem" aria-disabled="true" data-test="download-source">下载源码（zip）</span>
+              <span class="menu-item off" role="menuitem" aria-disabled="true" data-test="download-game">下载可直接玩的版本（zip）</span>
+              <span class="menu-note">{{ versionLabel(selected) }}没有生成成功，没有可下载的内容</span>
+            </template>
+          </div>
+        </div>
         <button
-          v-else-if="!active"
           type="button"
           class="pill plain"
-          data-test="markup-start"
-          :disabled="capturing"
-          @click="startMarking"
-        >圈选修改</button>
-        <button type="button" class="pill plain" :disabled="!!marking" @click="stage?.reload()">重新开始</button>
-        <button type="button" class="pill plain" @click="stage?.fullscreen()">全屏</button>
-        <a class="pill tonal" :href="`/preview/${project.id}/`" target="_blank" rel="noopener">新窗口</a>
+          data-test="publish"
+          :disabled="!project.previewAvailable || active || publishing"
+          @click="publish"
+        >{{ publishing ? '正在导出…' : '加入作品展' }}</button>
       </div>
     </header>
+
+    <section v-if="published" class="publish-card" data-test="publish-result">
+      <button type="button" class="close" aria-label="关闭" data-test="publish-close" @click="published = null">×</button>
+      <p>已加入作品展目录（showcase/site）。提交并推送后，GitHub Actions 会自动部署：</p>
+      <div class="hint-row">
+        <code data-test="push-hint">{{ published.pushHint }}</code>
+        <button type="button" class="pill tonal copy" data-test="copy-hint" @click="copyHint">{{ copied ? '已复制' : '复制' }}</button>
+      </div>
+      <a v-if="published.siteUrl" class="site-link" data-test="site-link" :href="published.siteUrl" target="_blank" rel="noopener">打开作品展</a>
+    </section>
+    <p v-if="publishError" class="error-text head-note" data-test="publish-error">{{ publishError }}</p>
 
     <p v-if="error" class="error-text">{{ error }}</p>
 
@@ -291,7 +381,23 @@ onUnmounted(() => {
 .title-block { min-width: 0; margin-right: auto; }
 .game-head h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; letter-spacing: -.3px; }
 .meta { font-size: 13.5px; color: var(--muted); }
-.actions { display: flex; gap: 8px; flex-shrink: 0; }
+.actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.download { position: relative; }
+.menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 10; min-width: 240px; padding: 6px; border-radius: var(--radius); background: var(--bg); box-shadow: 0 4px 16px rgba(0, 0, 0, .14); display: flex; flex-direction: column; }
+.menu-item { display: block; padding: 10px 14px; border-radius: 10px; font-size: 14px; color: var(--text); text-decoration: none; white-space: nowrap; }
+a.menu-item:hover { background: var(--surface); }
+.menu-item.off { color: var(--muted); opacity: .6; cursor: default; }
+.menu-note { padding: 6px 14px 8px; font-size: 12.5px; color: var(--muted); }
+.publish-card, .head-note { max-width: 1100px; margin: 16px auto 0; }
+.publish-card { position: relative; padding: 16px 52px 16px 20px; border-radius: var(--radius); background: var(--surface); font-size: 14px; color: var(--text-2); }
+.publish-card p { margin: 0 0 10px; }
+.hint-row { display: flex; align-items: center; gap: 10px; }
+.hint-row code { flex: 1; min-width: 0; padding: 8px 12px; border-radius: 10px; background: var(--bg); font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--text); overflow-x: auto; white-space: nowrap; }
+.copy { height: 34px; padding: 0 16px; font-size: 13.5px; }
+.site-link { display: inline-block; margin-top: 10px; color: var(--accent); text-decoration: none; }
+.site-link:hover { text-decoration: underline; }
+.close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.close:hover { background: var(--surface-hi); }
 .follow, .story, .project > .error-text { max-width: 1100px; margin-left: auto; margin-right: auto; }
 .follow { margin-top: 20px; }
 .live { color: var(--accent); font-size: 14px; white-space: nowrap; }
@@ -306,6 +412,8 @@ onUnmounted(() => {
 .page-error { max-width: 1100px; margin: 48px auto; padding: 0 24px; }
 @media (max-width: 760px) {
   .game-head { flex-direction: column; align-items: stretch; gap: 12px; }
+  .actions { justify-content: flex-start; }
+  .menu { left: 0; right: auto; }
   .project { padding: 4px 16px 48px; }
 }
 </style>

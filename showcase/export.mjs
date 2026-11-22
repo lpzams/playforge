@@ -2,6 +2,7 @@
 // showcase site (showcase/site), ready for GitHub Pages.
 //
 // Usage (backend running on 8090, any profile):  node showcase/export.mjs [--api http://localhost:8090] [projectId ...]
+//        or, to add/refresh a single game and keep all the others:  node showcase/export.mjs [--api ...] --add <projectId>
 //
 // For every project with a playtested build (or only the listed projects: the curated showcase):
 //   site/games/<id>/play/   ← previews/<id>/  (the built game)
@@ -9,12 +10,18 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { mergeGame } from './games.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
 const site = path.join(here, 'site');
-const api = process.argv.includes('--api') ? process.argv[process.argv.indexOf('--api') + 1] : 'http://localhost:8090';
-const picked = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--api');
+const option = (name) => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+const api = option('--api') ?? 'http://localhost:8090';
+const added = option('--add');
+if (process.argv.includes('--add') && !added) throw new Error('--add needs a project id');
+const picked = added ? [added]
+  : process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--api');
+const gamesJson = path.join(site, 'data', 'games.json');
 
 async function getJson(url) {
   const res = await fetch(api + url);
@@ -50,7 +57,8 @@ if (picked.length) {
   if (missing.length) throw new Error(`no playable project with id ${missing.join(', ')}`);
   projects = picked.map((id) => projects.find((p) => p.id === id));
 }
-fs.rmSync(path.join(site, 'games'), { recursive: true, force: true });
+// --add only replaces that game's directory; a full export rebuilds them all.
+fs.rmSync(added ? path.join(site, 'games', added) : path.join(site, 'games'), { recursive: true, force: true });
 fs.mkdirSync(path.join(site, 'data'), { recursive: true });
 
 const games = [];
@@ -78,5 +86,10 @@ for (const p of projects.sort((a, b) => a.createdAt.localeCompare(b.createdAt)))
   console.log(`exported ${p.id}  ${p.title}  (${runs.length} run(s), ${runs.reduce((n, r) => n + r.events.length, 0)} events)`);
 }
 
-fs.writeFileSync(path.join(site, 'data', 'games.json'), JSON.stringify({ exportedAt: new Date().toISOString(), games }, null, 1));
-console.log(`wrote ${games.length} game(s) to ${path.relative(repo, site)}`);
+let all = games;
+if (added) {
+  const existing = fs.existsSync(gamesJson) ? JSON.parse(fs.readFileSync(gamesJson, 'utf8')).games : [];
+  all = mergeGame(existing, games[0]);
+}
+fs.writeFileSync(gamesJson, JSON.stringify({ exportedAt: new Date().toISOString(), games: all }, null, 1));
+console.log(`wrote ${all.length} game(s) to ${path.relative(repo, site)}`);

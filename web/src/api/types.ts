@@ -43,6 +43,14 @@ export interface ProjectView {
   runs: RunView[];
 }
 
+/** POST /api/projects/{id}/publish: the game was written into showcase/site; pushHint is the git command to publish it. */
+export interface PublishResult {
+  added: boolean;
+  slug: string;
+  pushHint: string;
+  siteUrl: string;
+}
+
 export interface Created {
   projectId: string;
   runId: number;
