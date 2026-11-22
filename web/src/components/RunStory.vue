@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // A version's generation told as a short story (live while it runs). Everything an AI produced is rendered with
 // {{ }} interpolation only: the page shares an origin with the API, so AI output must never become HTML.
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref, watch } from 'vue';
 import type { RunEvent } from '../api/types';
-import { buildStory } from '../story/story';
+import { buildStory, costLine, runCost } from '../story/story';
 import EventFeed from './EventFeed.vue';
 
 const props = defineProps<{
@@ -15,6 +15,19 @@ const props = defineProps<{
 }>();
 
 const story = computed(() => buildStory(props.events, { previewBase: props.previewBase, followUp: props.followUp, restoredVersion: props.restoredVersion }));
+
+// Time and tokens: the clock ticks while the version is still being made.
+const now = ref(Date.now());
+let tick: ReturnType<typeof setInterval> | null = null;
+const live = computed(() => props.events.length > 0 && !story.value.finished);
+watch(live, (on) => {
+  if (tick) clearInterval(tick);
+  now.value = Date.now();
+  tick = on ? setInterval(() => { now.value = Date.now(); }, 1000) : null;
+}, { immediate: true });
+onUnmounted(() => { if (tick) clearInterval(tick); });
+const cost = computed(() => costLine(runCost(props.events, now.value)));
+
 const showNote = ref(false);
 const showLog = ref(false);
 </script>
@@ -26,6 +39,7 @@ const showLog = ref(false);
       <div>
         <div class="entry-head"><span class="name">{{ label }}</span></div>
         <p v-if="restoredVersion == null" class="entry-text plain-text">{{ instruction }}</p>
+        <p v-if="cost" class="cost" data-test="cost">{{ cost }}</p>
         <a v-if="markupImage" class="marked" :href="markupImage" target="_blank" rel="noopener" data-test="marked-shot">
           <img :src="markupImage" alt="圈出要改的地方" loading="lazy" />
         </a>
@@ -83,6 +97,9 @@ const showLog = ref(false);
     </li>
   </ol>
 
+  <!-- What the page offers at the end of the story (e.g. retrying a failed version). -->
+  <slot />
+
   <div class="log">
     <button type="button" class="pill plain more" data-test="toggle-log" @click="showLog = !showLog">
       {{ showLog ? '收起完整日志' : `完整日志（${events.length} 条事件）` }}
@@ -92,6 +109,7 @@ const showLog = ref(false);
 </template>
 
 <style scoped>
+.cost { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
 .marked { display: inline-block; margin-top: 10px; }
 .marked img { display: block; max-width: min(100%, 360px); max-height: 240px; border-radius: 12px; background: #111; }
 .more { height: 30px; padding: 0 12px 0 0; margin-top: 4px; }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunEvent } from '../api/types';
-import { buildStory, checkName, duration, failText, scoreLine } from './story';
+import { adviceFor, buildStory, checkName, costLine, duration, failText, failureKind, formatTokens, runCost, scoreLine } from './story';
 
 let seq = 0;
 const t0 = Date.parse('2026-11-16T09:00:00Z');
@@ -195,5 +195,71 @@ describe('story', () => {
     expect(checkName('action:jump')).toBe('按键 jump');
     expect(failText({ name: 'restart', passed: false })).toBe('重新开始后，游戏没有回到初始状态');
     expect(scoreLine({ fit: 4, visuals: 2 })).toBe('契合度 4 · 画面 2');
+  });
+});
+
+describe('failure advice', () => {
+  it('classifies the run error the way the eval does', () => {
+    expect(failureKind('run timeout')).toBe('timeout');
+    expect(failureKind('playtest still failing after 2 fix attempts')).toBe('playtest');
+    expect(failureKind('CODE step failed: claude exited with code 1')).toBe('step');
+    expect(failureKind('sandbox lost 3 times: container gone')).toBe('sandbox');
+    expect(failureKind('internal error: NullPointerException')).toBe('other');
+    expect(failureKind('')).toBe('other');
+    expect(failureKind(null)).toBe('other');
+  });
+
+  it('gives one piece of advice per kind, none for the rest', () => {
+    expect(adviceFor('timeout')).toBe('这次需求可能太大了，试试拆成两步：先做核心玩法，再追加细节。');
+    expect(adviceFor('playtest')).toBe('AI 试了几次都没修好这个问题，可以换个说法，或者在需求里说清楚操作方式。');
+    expect(adviceFor('step')).toBe('模型服务出了问题，先到「自检」看看连通性，再重试。');
+    expect(adviceFor('sandbox')).toBe('Docker 不太稳定，确认 Docker Desktop 正常后再重试。');
+    expect(adviceFor('other')).toBeNull();
+  });
+});
+
+describe('cost', () => {
+  it('abbreviates token counts with 万 / 千', () => {
+    expect(formatTokens(341_000)).toBe('34.1 万');
+    expect(formatTokens(8_700)).toBe('8.7 千');
+    expect(formatTokens(950)).toBe('950');
+    expect(formatTokens(0)).toBe('0');
+    expect(formatTokens(2_000_000)).toBe('200 万');
+    expect(formatTokens(1_000)).toBe('1 千');
+    expect(formatTokens(9_990)).toBe('1 万');
+  });
+
+  it('sums USAGE per engine and times the run from start to finish', () => {
+    const c = runCost([
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 1),
+      ev('USAGE', { inputTokens: 300_000, outputTokens: 8_000 }, 60, 'claude'),
+      step('REVIEW', 70),
+      ev('USAGE', { inputTokens: 12_000, outputTokens: 950 }, 90, 'codex'),
+      step('FIX', 100, 'REVIEW'),
+      ev('USAGE', { inputTokens: 41_000, outputTokens: 700 }, 150, 'claude'),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 161),
+    ]);
+    expect(c.ms).toBe(161_000);
+    expect(c.engines).toEqual([
+      { source: 'claude', label: 'Claude', inputTokens: 341_000, outputTokens: 8_700 },
+      { source: 'codex', label: 'Codex', inputTokens: 12_000, outputTokens: 950 },
+    ]);
+    expect(costLine(c)).toBe('用时 2 分 41 秒 · Claude 输入 34.1 万 / 输出 8.7 千 token · Codex 输入 1.2 万 / 输出 950 token');
+  });
+
+  it('while running, counts up to now; only the engines used so far appear', () => {
+    const c = runCost([
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 1),
+      ev('USAGE', { inputTokens: 5_000, outputTokens: 400 }, 20, 'claude'),
+    ], t0 + 45_000);
+    expect(c.ms).toBe(45_000);
+    expect(costLine(c)).toBe('用时 45 秒 · Claude 输入 5 千 / 输出 400 token');
+  });
+
+  it('leaves the token part out without USAGE events, and says nothing without events', () => {
+    expect(costLine(runCost([ev('RUN_STARTED', {}, 0), ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 2)]))).toBe('用时 2 秒');
+    expect(costLine(runCost([]))).toBe('');
   });
 });

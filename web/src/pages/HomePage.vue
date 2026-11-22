@@ -6,13 +6,19 @@ import type { ProjectView } from '../api/types';
 import Composer from '../components/Composer.vue';
 import ProjectCard from '../components/ProjectCard.vue';
 
-const EXAMPLES = [
-  { label: '躲陨石', text: '一个躲陨石的太空飞船小游戏：方向键左右移动飞船，陨石从上往下落，撞到陨石游戏结束，显示得分，按空格重新开始' },
-  { label: '贪吃蛇', text: '一个贪吃蛇小游戏：方向键控制蛇移动，吃到食物蛇身变长并加分，撞墙或撞到自己游戏结束，显示得分，按空格重新开始' },
-  { label: '打砖块', text: '一个打砖块小游戏：左右方向键移动挡板，球碰到砖块砖块消失并加分，球掉下去游戏结束，按空格重新开始' },
-];
+import { BLANK, STARTERS } from '../story/starters';
 
 const router = useRouter();
+const composer = ref<InstanceType<typeof Composer> | null>(null);
+/** A template with blanks: the first blank is selected, so typing fills it. The select goes back to its label. */
+function startGenre(e: Event) {
+  const select = e.target as HTMLSelectElement;
+  const s = STARTERS.find((x) => x.genre === select.value);
+  select.value = '';
+  if (!s) return;
+  const at = s.template.indexOf(BLANK);
+  void composer.value?.setText(s.template, at, at + BLANK.length);
+}
 const submitting = ref(false);
 const error = ref('');
 const projects = ref<ProjectView[]>([]);
@@ -64,11 +70,27 @@ async function create(prompt: string) {
       <h1>想玩个什么游戏？</h1>
       <p class="lead">一句话描述就行。Claude 写代码，Codex 审查，AI 试玩员亲自玩过一局才交给你。</p>
       <Composer
+        ref="composer"
         placeholder="描述你想要的小游戏，例如：一个躲陨石的太空飞船游戏，方向键移动，撞到就结束（Ctrl + Enter 发送）"
         :submitting="submitting"
-        :examples="EXAMPLES"
         @submit="create"
       />
+      <div class="starters" data-test="examples">
+        <span class="starters-label">试试这些</span>
+        <button
+          v-for="s in STARTERS"
+          :key="s.genre"
+          type="button"
+          class="starter"
+          data-test="example"
+          :title="s.example"
+          @click="composer?.setText(s.example)"
+        >{{ s.label }}</button>
+        <select class="starter genre" value="" data-test="genre" aria-label="按类型开始" @change="startGenre">
+          <option value="" disabled>按类型开始</option>
+          <option v-for="s in STARTERS" :key="s.genre" :value="s.genre">{{ s.genre }}</option>
+        </select>
+      </div>
       <p v-if="error" class="error-text">{{ error }}</p>
     </section>
 
@@ -101,6 +123,18 @@ async function create(prompt: string) {
 .hero h1 { font-size: 44px; line-height: 1.15; margin: 0 0 12px; letter-spacing: -.5px; }
 .lead { margin: 0 0 24px; font-size: 16px; color: var(--text-2); }
 .hero .error-text { margin: 10px 4px 0; }
+.starters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 4px 0; }
+.starters-label { font-size: 13.5px; color: var(--muted); margin-right: 2px; white-space: nowrap; }
+.starter { flex: none; height: 32px; padding: 0 14px; border-radius: 999px; border: 0; background: var(--surface); color: var(--text-2); font: inherit; font-size: 13.5px; cursor: pointer; white-space: nowrap; }
+.starter:hover { background: var(--tonal); color: var(--on-tonal); }
+.genre { appearance: none; padding: 0 30px 0 14px; outline: 0; color: var(--accent); background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%230b57d0' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat right 12px center; }
+.genre:hover { background-color: var(--tonal); }
+.genre:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+@media (max-width: 760px) {
+  /* One line that scrolls sideways instead of a wall of chips. */
+  .starters { flex-wrap: nowrap; overflow-x: auto; margin: 12px -24px 0; padding: 0 24px 4px; scrollbar-width: none; }
+  .starters::-webkit-scrollbar { display: none; }
+}
 .mine { margin-top: 64px; }
 .mine-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
 .mine-head h2 { font-size: 22px; margin: 0; }

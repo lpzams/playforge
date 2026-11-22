@@ -409,6 +409,104 @@ describe('ProjectPage', () => {
     });
   });
 
+  describe('after a failed version', () => {
+    const failed = (extra: Partial<RunView> = {}) =>
+      run(6, 'FAILED', '加个最高分', { error: 'playtest still failing after 2 fix attempts', ...extra });
+
+    it('advises by the failure reason and offers retry and rephrase', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), failed()], true))]]);
+      const w = await mountPage();
+      expect(w.find('[data-test="retry-advice"]').text()).toBe('AI 试了几次都没修好这个问题，可以换个说法，或者在需求里说清楚操作方式。');
+      expect(w.find('[data-test="retry"]').text()).toBe('重试这一版');
+      expect(w.find('[data-test="rephrase"]').text()).toBe('换个说法');
+    });
+
+    it('a cancelled version gets the buttons without advice', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'CANCELLED')]))]]);
+      const w = await mountPage();
+      expect(w.find('[data-test="retry"]').exists()).toBe(true);
+      expect(w.find('[data-test="retry-advice"]').exists()).toBe(false);
+    });
+
+    it('retry posts, then follows the new version', async () => {
+      let retried = false;
+      const fetchMock = stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+          json(project(retried ? [run(5, 'SUCCEEDED'), failed(), run(7, 'QUEUED', '加个最高分')] : [run(5, 'SUCCEEDED'), failed()], true))],
+        ['POST', /\/api\/projects\/abcdefghijkl\/runs\/6\/retry$/, () => { retried = true; return json({ projectId: ID, runId: 7 }, 201); }],
+      ]);
+      const w = await mountPage();
+      await w.find('[data-test="retry"]').trigger('click');
+      await flushPromises();
+
+      expect(fetchMock.mock.calls.some(([url, init]) =>
+        url === '/api/projects/abcdefghijkl/runs/6/retry' && init?.method === 'POST')).toBe(true);
+      expect(lastSource().url).toBe('/api/runs/7/events');
+      expect(w.find('[data-test="run"][aria-pressed="true"]').text()).toBe('第 3 版（生成中）');
+      expect(w.find('[data-test="retry"]').exists()).toBe(false);
+    });
+
+    it('shows why a retry was refused', async () => {
+      stubApi([
+        ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([failed()]))],
+        ['POST', /\/retry$/, () => json({ error: '正在生成新版本，完成后再重试' }, 409)],
+      ]);
+      const w = await mountPage();
+      await w.find('[data-test="retry"]').trigger('click');
+      await flushPromises();
+      expect(w.find('[data-test="retry-error"]').text()).toBe('正在生成新版本，完成后再重试');
+    });
+
+    it('rephrase puts the failed request into the follow-up box and focuses it', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), failed()], true))]]);
+      const w = mount(ProjectPage, { props: { id: ID }, global: globalPlugins(), attachTo: document.body });
+      await flushPromises();
+      await w.find('[data-test="rephrase"]').trigger('click');
+      await flushPromises();
+      const box = w.find('[data-test="follow-up"] textarea').element as HTMLTextAreaElement;
+      expect(box.value).toBe('加个最高分');
+      expect(document.activeElement).toBe(box);
+      w.unmount();
+    });
+
+    it('no buttons on a succeeded version, an older failed one, or while a run is active', async () => {
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([failed({ id: 5 }), run(6, 'SUCCEEDED')], true))]]);
+      const w = await mountPage();
+      expect(w.find('[data-test="retry"]').exists()).toBe(false);
+      await w.findAll('[data-test="run"]')[0].trigger('click');
+      await flushPromises();
+      expect(w.find('[data-test="retry"]').exists()).toBe(false);
+
+      stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([failed({ id: 5 }), run(6, 'RUNNING')]))]]);
+      const busy = await mountPage();
+      await busy.findAll('[data-test="run"]')[0].trigger('click');
+      await flushPromises();
+      expect(busy.find('[data-test="retry"]').exists()).toBe(false);
+    });
+  });
+
+  it('shows time and tokens under the request, and only time without USAGE', async () => {
+    stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING')]))]]);
+    const w = await mountPage();
+    lastSource().push({ seq: 1, type: 'RUN_STARTED', ts: '2026-11-15T00:00:00Z' });
+    lastSource().push({ seq: 2, type: 'STEP_STARTED', ts: '2026-11-15T00:00:01Z', payload: { type: 'CODE', trigger: 'NONE', round: 0 } });
+    lastSource().push({ seq: 3, type: 'STEP_FINISHED', ts: '2026-11-15T00:00:30Z', payload: { status: 'DONE' } });
+    lastSource().push({ seq: 4, type: 'RUN_FINISHED', ts: '2026-11-15T00:00:40Z', payload: { status: 'SUCCEEDED' } });
+    await flushPromises();
+    expect(w.find('[data-test="cost"]').text()).toBe('用时 40 秒');
+
+    stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING')]))]]);
+    const live = await mountPage();
+    lastSource().push({ seq: 1, type: 'RUN_STARTED', ts: '2026-11-15T00:00:00Z' });
+    lastSource().push({ seq: 2, type: 'USAGE', source: 'claude', ts: '2026-11-15T00:00:20Z', payload: { inputTokens: 12000, outputTokens: 900 } });
+    await flushPromises();
+    expect(live.find('[data-test="cost"]').text()).toContain('Claude 输入 1.2 万 / 输出 900 token');
+    lastSource().push({ seq: 3, type: 'USAGE', source: 'claude', ts: '2026-11-15T00:00:25Z', payload: { inputTokens: 3000, outputTokens: 100 } });
+    lastSource().push({ seq: 4, type: 'RUN_FINISHED', ts: '2026-11-15T00:00:30Z', payload: { status: 'FAILED' } });
+    await flushPromises();
+    expect(live.find('[data-test="cost"]').text()).toBe('用时 30 秒 · Claude 输入 1.5 万 / 输出 1 千 token');
+  });
+
   it('closes the stream on unmount', async () => {
     stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING')]))]]);
     const w = await mountPage();
