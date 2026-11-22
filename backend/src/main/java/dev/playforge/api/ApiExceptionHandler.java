@@ -1,5 +1,6 @@
 package dev.playforge.api;
 
+import dev.playforge.showcase.ShowcaseFailedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -28,6 +29,13 @@ public class ApiExceptionHandler {
     @ExceptionHandler(BadRequestException.class)
     ResponseEntity<Map<String, String>> badRequest(BadRequestException e) {
         return error(HttpStatus.BAD_REQUEST, e.getMessage());
+    }
+
+    /** The showcase export script failed: the message and the tail of its output. */
+    @ExceptionHandler(ShowcaseFailedException.class)
+    ResponseEntity<Map<String, String>> showcaseFailed(ShowcaseFailedException e) {
+        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(Map.of("error", e.getMessage(), "output", e.output()));
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

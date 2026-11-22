@@ -15,6 +15,11 @@ playforge:
   workspace-root: ../workspaces
   preview-root: ../previews
   web-root: ../web/dist
+  showcase:                       # "加入作品展": runs showcase/export.mjs --add <projectId> from the repo root
+    enabled: true                 # also off when the script below does not exist
+    script: ../showcase/export.mjs
+    node: node
+    site-url: https://lpzams.github.io/playforge/
   orchestration:
     max-review-rounds: 3
     max-playtest-fixes: 2
