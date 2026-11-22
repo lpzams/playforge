@@ -7,6 +7,7 @@ import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.diff.DiffEntry;
 import org.eclipse.jgit.diff.DiffFormatter;
 import org.eclipse.jgit.diff.RawText;
+import org.eclipse.jgit.lib.FileMode;
 import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.ObjectReader;
 import org.eclipse.jgit.lib.PersonIdent;
@@ -16,6 +17,7 @@ import org.eclipse.jgit.treewalk.AbstractTreeIterator;
 import org.eclipse.jgit.treewalk.CanonicalTreeParser;
 import org.eclipse.jgit.treewalk.EmptyTreeIterator;
 import org.eclipse.jgit.treewalk.FileTreeIterator;
+import org.eclipse.jgit.treewalk.TreeWalk;
 import org.eclipse.jgit.treewalk.filter.NotIgnoredFilter;
 
 import java.io.ByteArrayOutputStream;
@@ -50,6 +52,30 @@ public final class GitWorkspace implements AutoCloseable {
             throw new UncheckedIOException(e);
         } catch (GitAPIException e) {
             throw new IllegalStateException("git init failed in " + dir, e);
+        }
+    }
+
+    /** The repository in {@code dir}, or empty when there is none. Unlike {@link #openOrInit} it creates nothing. */
+    public static Optional<GitWorkspace> openExisting(Path dir) {
+        if (!Files.isDirectory(dir.resolve(".git"))) return Optional.empty();
+        try {
+            return Optional.of(new GitWorkspace(Git.open(dir.toFile())));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Whether {@code commit} resolves to a commit object that is actually in this repository. */
+    public boolean hasCommit(String commit) {
+        if (commit == null) return false;
+        Repository repo = git.getRepository();
+        try (RevWalk walk = new RevWalk(repo)) {
+            ObjectId id = repo.resolve(commit);
+            if (id == null) return false;
+            walk.parseCommit(id);
+            return true;
+        } catch (IOException | org.eclipse.jgit.errors.RevisionSyntaxException e) {
+            return false; // missing object, not a commit, or not a revision at all
         }
     }
 
@@ -110,6 +136,52 @@ public final class GitWorkspace implements AutoCloseable {
     }
 
     /**
+     * Makes a new commit on top of HEAD whose tree is {@code commit}'s: reset --hard to it (working tree and
+     * index become that version, files added later are deleted), reset --soft back to the original HEAD, commit.
+     * History stays linear and nothing is lost. Returns the new commit. If any step fails, HEAD, index and working
+     * tree are reset back to the original HEAD before the exception is rethrown.
+     */
+    public String restoreTree(String commit, String message) {
+        return restoreTree(commit, message, () -> { });
+    }
+
+    /** {@link #restoreTree(String, String)} with {@code betweenResets} run after the hard reset (a test seam). */
+    public String restoreTree(String commit, String message, Runnable betweenResets) {
+        String original = head().orElseThrow(() -> new IllegalStateException("nothing to restore onto: no commits yet"));
+        try {
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(commit).call();
+            betweenResets.run();
+            git.reset().setMode(ResetCommand.ResetType.SOFT).setRef(original).call();
+            return git.commit().setMessage(message).setAuthor(IDENT).setCommitter(IDENT).setSign(false).setNoVerify(true)
+                    .setAllowEmpty(true).call().getName();
+        } catch (GitAPIException e) {
+            IllegalStateException failure = new IllegalStateException("git restore of " + commit + " failed", e);
+            putBack(original, failure);
+            throw failure;
+        } catch (RuntimeException e) {
+            putBack(original, e);
+            throw e;
+        }
+    }
+
+    private void putBack(String original, Exception failure) {
+        try {
+            resetHard(original);
+        } catch (RuntimeException e) {
+            failure.addSuppressed(e);
+        }
+    }
+
+    /** reset --hard: HEAD, index and working tree become {@code commit} (untracked files are left alone). */
+    public void resetHard(String commit) {
+        try {
+            git.reset().setMode(ResetCommand.ResetType.HARD).setRef(commit).call();
+        } catch (GitAPIException e) {
+            throw new IllegalStateException("git reset --hard " + commit + " failed", e);
+        }
+    }
+
+    /**
      * Restores tracked files to HEAD and deletes untracked, non-ignored files (ignored ones such as
      * node_modules are kept). Used before a new run so leftovers of a failed run are not folded into it.
      */
@@ -119,6 +191,30 @@ public final class GitWorkspace implements AutoCloseable {
             git.clean().setCleanDirectories(true).setIgnore(true).call();
         } catch (GitAPIException e) {
             throw new IllegalStateException("git reset/clean failed", e);
+        }
+    }
+
+    /** Receives one file of a commit's tree. */
+    @FunctionalInterface
+    public interface TreeFileVisitor {
+        void visit(String path, InputStream content) throws IOException;
+    }
+
+    /** Visits every regular file in {@code commit}'s tree (recursively); symlinks and submodules are skipped. */
+    public void forEachFile(String commit, TreeFileVisitor visitor) throws IOException {
+        Repository repo = git.getRepository();
+        ObjectId id = repo.resolve(commit);
+        if (id == null) throw new IllegalArgumentException("unknown commit " + commit);
+        try (RevWalk walk = new RevWalk(repo); TreeWalk tw = new TreeWalk(repo)) {
+            tw.addTree(walk.parseCommit(id).getTree());
+            tw.setRecursive(true);
+            while (tw.next()) {
+                FileMode mode = tw.getFileMode(0);
+                if (mode != FileMode.REGULAR_FILE && mode != FileMode.EXECUTABLE_FILE) continue;
+                try (InputStream in = repo.open(tw.getObjectId(0)).openStream()) {
+                    visitor.visit(tw.getPathString(), in);
+                }
+            }
         }
     }
 

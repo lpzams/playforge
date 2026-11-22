@@ -1,6 +1,6 @@
 # PlayForge：一句话生成真的能玩的小游戏
 
-输入一句话，比如"一个躲陨石的太空飞船游戏"，PlayForge 会让 **Claude 写代码、Codex 审查、AI 试玩员在真实浏览器里亲自玩一局**。发现问题就自动打回修复，最终得到一个验证过、能直接玩的 H5 小游戏；最后再由 AI 评委看截图给出好玩度建议。之后可以继续用文字修改，也可以直接在游戏画面上框出要改的地方。
+输入一句话，比如"一个躲陨石的太空飞船游戏"，PlayForge 会让 **Claude 写代码、Codex 审查、AI 试玩员在真实浏览器里亲自玩一局**。发现问题就自动打回修复，最终得到一个验证过、能直接玩的 H5 小游戏；最后再由 AI 评委看截图给出好玩度建议。之后可以继续用文字修改，也可以直接在游戏画面上框出要改的地方；改坏了可以回到任意一版，做好的游戏可以下载或加入作品展。
 
 **👉 在线作品展：https://lpzams.github.io/playforge/**（可以直接玩，也能展开看每个游戏是怎么一步步生成的）
 
@@ -15,6 +15,21 @@
 - **失败就修**：硬性检查或 AI 实玩没通过的具体原因（例如"按住左键 400ms，玩家位置没有任何变化"）交给 Claude 修复，修好后重新试玩；修复轮数用完时以客观的硬性检查为准。
 
 作品展的 4 个游戏里，Codex 审查拦下了 2 个真实 bug（接金币和打砖块都出现了"游戏结束后按空格不能直接重开"），都在交付前自动修好；每个游戏都由 AI 试玩员亲自玩过一局（7–9 项检查）。
+
+## 从"能跑"到"好用"
+
+第一版达标后，对照同类产品和游戏生成评测，补齐了日常使用要用到的部分：
+
+- **评测集与成功率**：固定 24 句话（8 类游戏 × 易、中、难），自动生成、自动试玩，报告成功率、一次通过率、用时、修复轮数、AI 试玩拦下的问题、token 和失败原因（见 [eval/](eval/README.md)）。
+- **一键启动 + 自检页**：`scripts/start.ps1` / `scripts/start.sh` 检查依赖、补齐镜像和前端后启动；`/setup` 逐项显示是否就绪、怎么补，包括模型服务连通性。
+- **回到某一版**：秒级、不消耗额度；回退产生一个新版本而不是改写历史，之后照常接着改。
+- **下载**：这一版的源码 zip，或构建好、可直接放到静态网站的游戏 zip。
+- **一键加入作品展**：把游戏导出进 `showcase/site`，页面给出提交推送命令；推送由人来做。
+- **失败之后**：一键"重试这一版"或"换个说法"，并按失败原因给出一行建议（超时、试玩修不好、模型服务出错、Docker 不稳定）。
+- **不知道写什么时**：首页有 8 条示例，以及按游戏类型填空的模板。
+- **成本可见**：每一版显示用时和 Claude / Codex 的 token 用量，生成中实时累加。
+- **美术指引**：写代码的提示词要求统一配色、代码绘制的精灵、打击反馈、不用外部素材；可以关闭，用评测对比开关前后的效果。
+- **沙箱失效自动续跑**：生成中容器意外消失（例如 Docker Desktop 重启），换一个新容器从中断的步骤接着做。
 
 ## 工作流程
 
@@ -62,6 +77,10 @@ flowchart TB
 | 安全 | 凭证只以环境变量名传入容器，事件流统一脱敏。预览运行在 CSP 沙箱里（不透明源），生成的游戏无法调用平台 API。前端把 AI 输出一律当纯文本渲染 |
 | 网络白名单 | 沙箱容器放在没有外网路由的 Docker 内部网络里，唯一出口是一个只放行 HTTPS、按域名白名单过滤的网关容器（Node 标准库写的 CONNECT 代理）。只设代理环境变量是君子协定，内部网络让绕过代理也连不出去；被拒绝的请求按步骤出现在生成过程里 |
 | 实时 | SSE 推送全过程，支持 `Last-Event-ID` 断线续传；同一份事件日志也是作品展"生成过程"的数据来源 |
+| 沙箱失效续跑 | 步骤失败时先问沙箱是否还活着；容器没了就不算这一步失败，换新容器从该步骤续跑，最多换 2 次 |
+| 评测 | 通过平台自己的 REST 接口和事件流跑固定题集；每条结果落盘、可断点续跑；连续两条因同一引擎错误失败就熔断，不白耗额度 |
+| 自检 | 每项独立、5 秒超时，接口不返回 500；从网关容器（沙箱真正的出口）不带凭证探测模型服务，不耗额度，451 = 出口地区被拒 |
+| 版本回退 | `git reset --hard` 到旧提交、再 `--soft` 回原 HEAD 后提交，得到一个新版本；每版成功时存档构建产物，回退只拷回存档，不用沙箱和模型 |
 
 ## 技术栈
 
@@ -69,31 +88,49 @@ flowchart TB
 - **AI**：Claude Code CLI（写代码）、Codex CLI（审查），都在容器里使用个人订阅
 - **试玩**：Playwright + Chromium、自定义探针协议、pngjs
 - **前端**：Vue 3、TypeScript、Vite（无 UI 组件库，和作品展同一套视觉）
-- **测试**：后端 280+（JUnit 5，含真实 Docker 集成测试和沙箱隔离检查）、前端 60+（Vitest）、出口网关 13（node:test）
+- **测试**：后端 310+（JUnit 5，含真实 Docker 集成测试和沙箱隔离检查）、前端 100+（Vitest）、出口网关 13、评测指标 7（node:test）
 
 ## 项目结构
 
 ```
 backend/    Spring Boot 后端：编排、引擎、沙箱、试玩、API
-web/        Vue 3 本地平台（新建、实时过程、预览、继续修改、圈选修改）
-sandbox/    沙箱镜像：Dockerfile、游戏模板 + 探针 SDK、试玩脚本 run.mjs、故障样本
+web/        Vue 3 本地平台（新建、实时过程、预览、继续修改、圈选修改、回退、下载、自检）
+sandbox/    沙箱镜像：Dockerfile、游戏模板 + 探针 SDK、试玩脚本 run.mjs、故障样本、出口网关
 showcase/   作品展：导出脚本 + 静态站点（GitHub Pages）
+eval/       评测集：24 条题目、运行器、指标计算、评测报告
+scripts/    一键启动脚本（PowerShell / bash）
 docs/       需求决策、设计文档、分阶段实施计划、运行手册
 ```
 
-## 运行
+## 快速开始
 
-见 [docs/runbook.md](docs/runbook.md)。简要步骤：
+需要 JDK 21+、Node 20+、Docker Desktop，以及两份登录凭证：`claude setup-token` 的结果设为用户环境变量 `PLAYFORGE_CLAUDE_TOKEN`（设置后重开终端）；在本机执行 `codex login`。
+
+```bash
+# Windows
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1
+# macOS / Linux / Git Bash
+./scripts/start.sh
+```
+
+脚本检查依赖，缺沙箱镜像或前端就自动构建（首次构建镜像约 10–20 分钟），然后用真实引擎启动后端。只想看缺什么、不构建不启动：加 `-CheckOnly` / `--check`。
+
+启动后打开 http://localhost:8090/setup ，全部就绪再去首页生成；没就绪的项会写明怎么补。
+
+脚本不适用时手动启动：
 
 1. 构建沙箱镜像：`docker build --build-arg NPM_REGISTRY=https://registry.npmmirror.com/ -t playforge-sandbox:p4 sandbox`
-2. 准备凭证：`claude setup-token` → 用户环境变量 `PLAYFORGE_CLAUDE_TOKEN`；执行 `codex login`
-3. 构建前端：`cd web && npm install && npm run build`
-4. 启动后端：`cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=real`
-5. 打开 http://localhost:8090/
+2. 构建前端：`cd web && npm install && npm run build`
+3. 启动后端：`cd backend && ./mvnw spring-boot:run -Dspring-boot.run.profiles=real`
+4. 打开 http://localhost:8090/setup
+
+详见 [docs/runbook.md](docs/runbook.md)。
 
 ## 文档
 
 - [需求与关键决策](docs/decisions.md)：为什么选这个题目，每个技术选择的取舍
 - [方案设计](docs/superpowers/specs/2026-11-08-playforge-design.md)
 - 分阶段实施计划：[P1 编排核心](docs/superpowers/plans/2026-11-08-p1-orchestration-core.md) · [P2 真实引擎 + 沙箱](docs/superpowers/plans/2026-11-09-p2-real-engines-sandbox.md) · [P3 AI 试玩](docs/superpowers/plans/2026-11-10-p3-ai-playtest.md) · [P4 前端](docs/superpowers/plans/2026-11-15-p4-web-frontend.md) · [P5a AI 试玩员](docs/superpowers/plans/2026-11-16-p5a-ai-playtester.md) · [P5b 本地平台改版](docs/superpowers/plans/2026-11-16-p5b-local-platform.md) · [P5c 圈选修改](docs/superpowers/plans/2026-11-16-p5c-markup-edits.md)
+- P8 设计：[自检](docs/superpowers/specs/2026-11-21-p8-2-setup-check.md) · [回到某一版](docs/superpowers/specs/2026-11-22-p8-3-restore.md) · [下载与作品展](docs/superpowers/specs/2026-11-22-p8-4-export.md) · [重试、示例、成本](docs/superpowers/specs/2026-11-22-p8-5-7-retry-examples-cost.md)
+- [评测集](eval/README.md)
 - [运行手册与验收记录](docs/runbook.md)

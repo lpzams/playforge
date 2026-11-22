@@ -25,6 +25,23 @@ describe('api client', () => {
     expect(JSON.parse(init.body)).toEqual({ prompt: '躲陨石' });
   });
 
+  it('getSetup reads the setup report', async () => {
+    const body = { ready: true, checks: [{ id: 'workspace', label: '工作区', ok: true, detail: 'ok', fix: null }] };
+    const fetchMock = respond(200, body);
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await api.getSetup()).toEqual(body);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/setup');
+  });
+
+  it('getSetup(true) asks for a fresh check instead of the cached report', async () => {
+    const fetchMock = respond(200, { ready: true, checks: [] });
+    vi.stubGlobal('fetch', fetchMock);
+
+    await api.getSetup(true);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/setup?fresh=1');
+  });
+
   it('error body becomes ApiError', async () => {
     vi.stubGlobal('fetch', respond(409, { error: 'project x already has an active run' }));
 
@@ -42,6 +59,20 @@ describe('api client', () => {
     expect(err.status).toBe(502);
   });
 
+  it('restoreRun posts and returns the new run; a refusal carries the server reason', async () => {
+    const fetchMock = respond(201, { projectId: 'abcdefghijkl', runId: 9 });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.restoreRun('abcdefghijkl', 4)).toEqual({ projectId: 'abcdefghijkl', runId: 9 });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/abcdefghijkl/runs/4/restore');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    vi.stubGlobal('fetch', respond(409, { error: '这一版已经是当前版本' }));
+    const err = await api.restoreRun('abcdefghijkl', 4).catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.status).toBe(409);
+    expect(err.message).toBe('这一版已经是当前版本');
+  });
+
   it('cancelRun posts', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(null, { status: 202 }));
     vi.stubGlobal('fetch', fetchMock);
@@ -50,6 +81,25 @@ describe('api client', () => {
 
     expect(fetchMock.mock.calls[0][0]).toBe('/api/runs/7/cancel');
     expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+  });
+
+  it('download links point at the version zips', () => {
+    expect(api.sourceZipUrl('abcdefghijkl', 4)).toBe('/api/projects/abcdefghijkl/runs/4/source.zip');
+    expect(api.gameZipUrl('abcdefghijkl', 4)).toBe('/api/projects/abcdefghijkl/runs/4/game.zip');
+  });
+
+  it('publish posts and returns the result; a failure carries the server reason', async () => {
+    const body = { added: true, slug: 'abcdefghijkl', pushHint: 'git add showcase/site', siteUrl: 'https://example.com/' };
+    const fetchMock = respond(200, body);
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.publish('abcdefghijkl')).toEqual(body);
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/projects/abcdefghijkl/publish');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    vi.stubGlobal('fetch', respond(409, { error: '这个项目还没有可玩的版本' }));
+    const err = await api.publish('abcdefghijkl').catch((e) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err.message).toBe('这个项目还没有可玩的版本');
   });
 
   it('isActive', () => {

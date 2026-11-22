@@ -1,4 +1,4 @@
-import type { Created, ProjectView, RunStatus, RunView } from './types';
+import type { Created, ProjectView, PublishResult, RunStatus, RunView, SetupView } from './types';
 import type { MarkupPayload } from '../markup/markup';
 
 export class ApiError extends Error {
@@ -37,7 +37,19 @@ export const api = {
     request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs`, markup ? { instruction, markup } : { instruction }),
   markupImageUrl: (runId: number) => `/api/runs/${runId}/markup.png`,
   getRun: (runId: number) => request<RunView>('GET', `/api/runs/${runId}`),
+  restoreRun: (projectId: string, runId: number) =>
+    request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/restore`),
+  /** A new version with the same request (and markup) as a failed or cancelled one. */
+  retryRun: (projectId: string, runId: number) =>
+    request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/retry`),
+  /** Plain GET links: the browser downloads the zip of one version (source code / built game). */
+  sourceZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/source.zip`,
+  gameZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/game.zip`,
+  /** Exports the playable game into showcase/site; committing and pushing is left to the user. */
+  publish: (projectId: string) => request<PublishResult>('POST', `/api/projects/${encodeURIComponent(projectId)}/publish`),
   cancelRun: (runId: number) => request<void>('POST', `/api/runs/${runId}/cancel`),
+  /** The setup report; cached on the server for a short while unless `fresh` (the setup page's 重新检查). */
+  getSetup: (fresh = false) => request<SetupView>('GET', fresh ? '/api/setup?fresh=1' : '/api/setup'),
 };
 
 export const isActive = (s: RunStatus) => s === 'QUEUED' || s === 'RUNNING';

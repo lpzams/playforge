@@ -58,7 +58,8 @@ class RunControllerTest {
     void cancelFinishedRunIs409() throws Exception {
         Run run = store.createRun(store.createProject("t", "p").getId(), "p");
         store.finishRun(run.getId(), RunStatus.SUCCEEDED, null, "abc");
-        mvc.perform(post("/api/runs/" + run.getId() + "/cancel")).andExpect(status().isConflict());
+        mvc.perform(post("/api/runs/" + run.getId() + "/cancel")).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("这一版已经结束，不能取消"));
     }
 
     @Test
@@ -80,7 +81,8 @@ class RunControllerTest {
 
         mvc.perform(post("/api/projects/" + projectId + "/runs").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"instruction\":\"敌人再快一点\"}"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("正在生成新版本，完成后再试"));
 
         mvc.perform(post("/api/runs/" + runId + "/cancel")).andExpect(status().isAccepted());
         await().atMost(Duration.ofSeconds(10)).until(() -> store.getRun(runId).getStatus() == RunStatus.CANCELLED);

@@ -58,6 +58,27 @@ curl -X POST localhost:8090/api/runs/<runId>/cancel     # 取消
   docker rm -f $(docker ps -aq --filter label=playforge.pool=app)
   ```
 
+## 一键启动和自检
+
+- **Windows**：`powershell -ExecutionPolicy Bypass -File scripts\start.ps1`；**macOS / Linux / Git Bash**：`./scripts/start.sh`。会检查 Java ≥ 21、Node、Docker，缺镜像或前端就自动构建，然后用真实引擎启动后端。加 `-CheckOnly` / `--check` 只检查不构建。
+- 启动后打开 http://localhost:8090/setup ：每一项是否就绪、没就绪怎么补。`Codex 服务连通` / `Claude 服务连通` 显示 HTTP 451 时，是代理出口节点所在地区被拒绝，切换节点后点“重新检查”。
+- 本机 Maven 需要代理或私有镜像时，脚本直接用 `mvnw`，请通过 `MAVEN_ARGS` 环境变量传入 `-s <你的 settings.xml>`。
+
+## 失败重试、回退、下载、加入作品展
+
+- **失败或取消之后**：故事末尾有"重试这一版"（同样的需求和圈选再生成一次，是一个新版本）和"换个说法"（把需求填回输入框改写）。上方一行建议按失败原因给出：模型服务出错先看自检页的连通性，沙箱反复失效先确认 Docker Desktop 正常。接口：`POST /api/projects/<projectId>/runs/<runId>/retry`，只接受失败或取消的版本，有进行中的生成时返回 409。
+- **回到某一版**：选中一个成功的旧版本，点"回到这一版"，秒级完成、不耗额度，会多出一个"第 N 版（回到第 M 版）"。回退功能上线前生成的版本没有构建存档，按钮置灰。存档在 `previews-versions/<projectId>/<runId>/`。
+- **下载**：项目页"下载"菜单，针对当前选中的成功版本：源码 zip（`npm install && npm run dev`），或构建好的游戏 zip（要用静态服务器打开，例如 `npx serve .`，直接双击 index.html 打不开）。
+- **加入作品展**：后端执行 `node showcase/export.mjs --add <projectId>`，把游戏追加或更新进 `showcase/site`，不提交、不推送；页面给出提交推送命令，推送后 GitHub Actions 自动部署。**后端进程的 PATH 里要有 node**，否则加入会失败并显示原因；也可以用 `playforge.showcase.node` 指定 node 的完整路径。仓库里没有 `showcase/` 时这个功能自动关闭（`playforge.showcase.enabled`）。
+
+## 美术指引开关
+
+写代码的提示词默认带美术指引（统一配色、代码绘制的精灵、打击反馈、不用外部素材）。关掉：`playforge.prompt.art-direction: false`，或启动时加 `"-Dspring-boot.run.arguments=--playforge.prompt.art-direction=false"`。用途是跑评测对比开关前后的效果，见 [eval/README.md](../eval/README.md)。
+
+## 评测
+
+见 [eval/README.md](../eval/README.md)。跑之前先看自检页全部通过；连续两条因同一引擎错误失败时，运行器会自动停下，避免浪费额度。
+
 ## 网络白名单
 
 沙箱容器在内部网络 `playforge-sandbox` 里，只能经网关容器 `playforge-egress` 访问白名单域名（决策 11）。后端启动后会自动创建网络和网关。
@@ -75,7 +96,7 @@ curl -X POST localhost:8090/api/runs/<runId>/cancel     # 取消
 
 - Codex 自带的 bwrap 沙箱在容器内起不来，所以以 `danger-full-access` 运行。审查结束后，编排器会用宿主机的版本把容器整个覆盖回去，审查员的任何改动都会被丢弃。
 - Claude 有时用 Bash 的 heredoc 写文件，这种情况下不会产生 `FILE_CHANGED` 事件。以后计划改为从 git diff 推算。
-- 试玩只做硬性检查（能构建、能加载、有探针、无报错、不是空白、按键有反应、能重开），"好不好玩"的评分在 P6。试玩截图目前只留在容器内。
+- 卡门的只有确定性的部分：硬性检查（能构建、能加载、有探针、无报错、不是空白、按键有反应、能重开）和 AI 试玩员脚本里的断言；"好不好玩"由 AI 评委打分，只做参考，不影响成败。
 - **Codex 登录可能失效（未验证）**：每个容器拿到的是 `auth.json` 的一份只读快照。登录大约一周后，Codex 会在容器里刷新 token，刷新结果不会写回宿主机。如果 OpenAI 的刷新 token 是一次性的，宿主机上那份就会作废。表现为：审查步骤失败，报认证错误，同时你自己在终端里用 `codex` 也提示要重新登录。**处理方法：在宿主机重新执行 `codex login`，然后重启后端。**之所以没有把容器里刷新后的凭证自动拷回宿主机，是因为容器里运行着不受信任的代码，让它往宿主机写凭证文件，风险比这个问题本身更大。
 - 容器内的 Agent 能读到凭证（环境变量和 `auth.json`）。凭证不会出现在事件流和回放里（统一替换为 `[REDACTED]`），容器只能通过出口网关访问白名单里的域名（见上文"网络白名单"）。
 

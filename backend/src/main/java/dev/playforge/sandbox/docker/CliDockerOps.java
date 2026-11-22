@@ -46,13 +46,29 @@ public class CliDockerOps implements DockerOps {
 
     @Override
     public boolean available() {
+        return serverVersion() != null;
+    }
+
+    @Override
+    public String serverVersion() {
         try {
             List<String> out = new ArrayList<>();
             ExecResult r = runner.run(List.of(docker, "version", "--format", "{{.Server.Version}}"), Map.of(), null,
                     SHORT, new CancellationToken(), out::add);
-            return r.exitCode() == 0 && out.stream().anyMatch(l -> !l.isBlank());
+            if (r.exitCode() != 0) return null;
+            return out.stream().map(String::trim).filter(l -> !l.isEmpty()).findFirst().orElse(null);
         } catch (RuntimeException e) {
-            return false; // docker binary missing, daemon down, timeout...
+            return null; // docker binary missing, daemon down, timeout...
+        }
+    }
+
+    @Override
+    public boolean imageExists(String image) {
+        try {
+            return runner.run(List.of(docker, "image", "inspect", "--format", "{{.Id}}", image), Map.of(), null, SHORT,
+                    new CancellationToken(), l -> { }).exitCode() == 0;
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 

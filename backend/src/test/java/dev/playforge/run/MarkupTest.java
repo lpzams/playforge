@@ -55,6 +55,6 @@ class MarkupTest {
         assertThatThrownBy(() -> MarkupImages.decode(dataUrl("<svg onload=x>".getBytes()))).hasMessageContaining("not a PNG");
         byte[] big = new byte[MarkupImages.MAX_BYTES + 1];
         System.arraycopy(PNG, 0, big, 0, PNG.length);
-        assertThatThrownBy(() -> MarkupImages.decode(dataUrl(big))).hasMessageContaining("4 MB");
+        assertThatThrownBy(() -> MarkupImages.decode(dataUrl(big))).hasMessage("标注截图太大（超过 4 MB），请缩小窗口后重新圈选");
     }
 }

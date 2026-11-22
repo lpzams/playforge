@@ -88,4 +88,11 @@ class ClaudeCliEngineTest {
                     assertThat(e.getMessage()).contains("segfault");
                 });
     }
+
+    @Test
+    void canStandInAsReviewerWhenCodexIsUnavailable() {
+        // Engine abstraction: switching the reviewer is one config line (playforge.engines.reviewer=claude).
+        assertThat(engine.supports(AgentRole.REVIEWER)).isTrue();
+        assertThat(engine.supports(AgentRole.CODER)).isTrue();
+    }
 }

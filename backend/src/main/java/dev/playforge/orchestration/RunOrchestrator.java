@@ -28,6 +28,7 @@ import dev.playforge.review.ReviewReport;
 import dev.playforge.process.ExecResult;
 import dev.playforge.run.Markup;
 import dev.playforge.run.MarkupImages;
+import dev.playforge.run.PreviewArchive;
 import dev.playforge.run.Run;
 import dev.playforge.run.RunStatus;
 import dev.playforge.run.RunStore;
@@ -37,6 +38,7 @@ import dev.playforge.run.StepTrigger;
 import dev.playforge.run.StepType;
 import dev.playforge.sandbox.BlockedRequest;
 import dev.playforge.sandbox.Sandbox;
+import dev.playforge.sandbox.SandboxLostException;
 import dev.playforge.sandbox.SandboxProvider;
 import dev.playforge.workspace.GitWorkspace;
 import jakarta.annotation.PreDestroy;
@@ -70,6 +72,18 @@ import java.util.concurrent.TimeoutException;
 public class RunOrchestrator {
 
     private static final Logger log = LoggerFactory.getLogger(RunOrchestrator.class);
+    /** New sandboxes a run may move to after its container died, before it gives up. */
+    static final int MAX_SANDBOX_REPLACEMENTS = 2;
+    /**
+     * Pauses between attempts to get a replacement sandbox while Docker is unavailable (Docker Desktop's VM
+     * restarting takes a minute or two); when they are spent the run gives up.
+     */
+    @org.springframework.beans.factory.annotation.Value("${playforge.orchestration.docker-wait:5s,10s,20s,30s,30s,30s,30s,30s}")
+    List<Duration> dockerWait = List.of();
+
+    /** Append the art direction to coder prompts (off only to measure its effect with the evaluation). */
+    @org.springframework.beans.factory.annotation.Value("${playforge.prompt.art-direction:true}")
+    boolean artDirection = true;
     private static final String SYSTEM = "system";
 
     private final RunStore store;
@@ -82,6 +96,9 @@ public class RunOrchestrator {
     private final SecretRedactor redactor;
     private final RunPlanner planner;
     private final MarkupImages markupImages;
+    private final PreviewArchive archive;
+    /** Runs whose latest preview export failed (in this process); their build must not be archived. */
+    private final java.util.Set<Long> exportFailed = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final ExecutorService watchdog = Executors.newVirtualThreadPerTaskExecutor();
 
     /** Outside /workspace so syncIn/syncOut (which mirror the project) never touch it. */
@@ -90,8 +107,9 @@ public class RunOrchestrator {
 
     public RunOrchestrator(RunStore store, RunEventPublisher events, EngineRegistry engines, SandboxProvider sandboxes,
                            Playtester playtester, PlayforgeProperties props, ObjectMapper json,
-                           SecretRedactor redactor, MarkupImages markupImages) {
+                           SecretRedactor redactor, MarkupImages markupImages, PreviewArchive archive) {
         this.markupImages = markupImages;
+        this.archive = archive;
         this.store = store;
         this.events = events;
         this.engines = engines;
@@ -122,20 +140,102 @@ public class RunOrchestrator {
             if (!resumed) store.markRunStarted(runId, base);
             events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base));
 
-            try (Sandbox sandbox = sandboxes.acquire(run.getProjectId())) {
-                sandbox.syncIn(hostDir);
-                loop(new Ctx(run, base, hostDir, git, sandbox, cancel, Instant.now()));
+            Instant execStart = Instant.now();
+            for (int replacements = 0; ; replacements++) {
+                Sandbox acquired;
+                if (replacements == 0) {
+                    acquired = sandboxes.acquire(run.getProjectId());
+                } else {
+                    try {
+                        acquired = acquireAfterLoss(runId, run.getProjectId(), cancel);
+                    } catch (DockerGoneException e) {
+                        String reason = "sandbox lost and Docker did not come back: " + e.getMessage();
+                        failOpenStep(runId, reason);
+                        finish(runId, RunStatus.FAILED, reason, null);
+                        return;
+                    }
+                }
+                try (Sandbox sandbox = acquired) {
+                    try {
+                        sandbox.syncIn(hostDir);
+                    } catch (RuntimeException e) {
+                        if (!sandbox.alive()) throw new SandboxLostException("died before the run could start", e);
+                        throw e;
+                    }
+                    loop(new Ctx(run, base, hostDir, git, sandbox, cancel, execStart));
+                    break;
+                } catch (SandboxLostException e) {
+                    // The container died under us (e.g. Docker Desktop restarted). Steps are on record, so a new
+                    // sandbox picks up at the interrupted step: the planner resumes the step that is still RUNNING.
+                    // A shutdown kills the containers too: then the run must stay RUNNING for RunRecovery.
+                    cancel.throwIfCancelled();
+                    if (replacements >= MAX_SANDBOX_REPLACEMENTS) {
+                        String reason = "sandbox lost " + (replacements + 1) + " times: " + e.getMessage();
+                        failOpenStep(runId, reason);
+                        finish(runId, RunStatus.FAILED, reason, null);
+                        return;
+                    }
+                    log.warn("run {}: sandbox lost ({}); continuing in a new one", runId, e.getMessage());
+                    events.publish(runId, RunEventType.LOG, SYSTEM, mapOf("message",
+                            "沙箱容器意外退出，换一个新容器从当前步骤继续（第 " + (replacements + 1) + " 次）"));
+                }
             }
         } catch (CancelledException e) {
             if (cancel.isShutdown()) {
                 // Leave the run and its interrupted step RUNNING so RunRecovery resumes them on next start.
                 log.info("run {} interrupted by shutdown; will resume on restart", runId);
             } else {
+                failOpenStep(runId, "cancelled"); // cancelled between steps, e.g. while its sandbox was replaced
                 finish(runId, RunStatus.CANCELLED, "cancelled", null);
             }
         } catch (RuntimeException e) {
             log.error("run {} crashed", runId, e);
             finish(runId, RunStatus.FAILED, "internal error: " + e.getMessage(), null);
+        }
+    }
+
+    /** Docker stayed unavailable for the whole {@link #dockerWait} after a sandbox was lost. */
+    private static final class DockerGoneException extends RuntimeException {
+        DockerGoneException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /**
+     * Gets the replacement for a lost sandbox. The loss usually means Docker itself went away (Docker Desktop's
+     * VM restarting), so acquire failures are part of the same outage: retry on {@link #dockerWait} until it is
+     * back. Cancellation (user or shutdown) ends the wait with {@link CancelledException}.
+     */
+    private Sandbox acquireAfterLoss(long runId, String projectId, CancellationToken cancel) {
+        for (int attempt = 0; ; attempt++) {
+            cancel.throwIfCancelled();
+            RuntimeException failure;
+            try {
+                return sandboxes.acquire(projectId);
+            } catch (CancelledException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                failure = e;
+            }
+            if (attempt >= dockerWait.size()) {
+                Duration waited = dockerWait.stream().reduce(Duration.ZERO, Duration::plus);
+                throw new DockerGoneException("waited " + waited.toSeconds() + "s, last error: " + failure.getMessage(), failure);
+            }
+            Duration pause = dockerWait.get(attempt);
+            log.warn("run {}: no replacement sandbox ({}); retrying in {}", runId, failure.getMessage(), pause);
+            events.publish(runId, RunEventType.LOG, SYSTEM, redactor.redact(mapOf("message",
+                    "等待 Docker 恢复…（" + pause.toSeconds() + " 秒后重试）", "error", failure.getMessage())));
+            sleep(pause, cancel);
+        }
+    }
+
+    /** Fails the step a run left RUNNING when the run ends without it (it was interrupted and won't resume). */
+    private void failOpenStep(long runId, String reason) {
+        for (Step s : store.listSteps(runId)) {
+            if (s.getStatus() != StepStatus.RUNNING) continue;
+            store.failStep(s.getId(), reason);
+            events.publish(runId, RunEventType.STEP_FINISHED, SYSTEM,
+                    mapOf("stepId", s.getId(), "status", StepStatus.FAILED, "error", reason));
         }
     }
 
@@ -146,6 +246,7 @@ public class RunOrchestrator {
             PlanDecision decision = planner.next(history);
             if (decision instanceof Finish f) {
                 String commit = f.status() == RunStatus.SUCCEEDED ? ctx.git().head().orElse(null) : null;
+                if (f.status() == RunStatus.SUCCEEDED) archivePreview(ctx);
                 finish(runId, f.status(), f.status() == RunStatus.SUCCEEDED ? null : f.reason(), commit);
                 return;
             }
@@ -174,7 +275,11 @@ public class RunOrchestrator {
                             mapOf("stepId", step.getId(), "status", StepStatus.FAILED, "error", "cancelled"));
                 }
                 throw e;
+            } catch (SandboxLostException e) {
+                throw e;
             } catch (EngineException | RuntimeException e) {
+                // A failure in a dead sandbox says nothing about the step: leave it RUNNING and move to a new sandbox.
+                if (!ctx.sandbox().alive()) throw new SandboxLostException(step.getType() + " step lost its sandbox", e);
                 store.failStep(step.getId(), e.getMessage());
                 events.publish(runId, RunEventType.STEP_FINISHED, SYSTEM,
                         mapOf("stepId", step.getId(), "status", StepStatus.FAILED, "error", e.getMessage()));
@@ -204,7 +309,7 @@ public class RunOrchestrator {
         String instruction = ctx.run().getInstruction();
         switch (step.getType()) {
             case CODE -> {
-                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, PromptTemplates.code(instruction)));
+                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, PromptTemplates.code(instruction, artDirection)));
                 ctx.sandbox().syncOut(ctx.hostDir());
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }
@@ -405,10 +510,31 @@ public class RunOrchestrator {
         Path target = props.previewDir().resolve(ctx.run().getProjectId());
         try {
             ctx.sandbox().exportDir("dist", target);
+            exportFailed.remove(ctx.run().getId());
         } catch (RuntimeException e) {
+            exportFailed.add(ctx.run().getId());
             log.warn("run {}: preview export failed: {}", ctx.run().getId(), e.getMessage());
             events.publish(ctx.run().getId(), RunEventType.LOG, SYSTEM,
                     mapOf("message", "preview export failed: " + e.getMessage()));
+        }
+    }
+
+    /**
+     * Keeps a copy of this version's build so it can be restored later. Best effort: failures are only logged.
+     * Skipped when this run's export failed: the live build is then an older version's.
+     */
+    private void archivePreview(Ctx ctx) {
+        Run run = ctx.run();
+        if (exportFailed.remove(run.getId())) {
+            log.warn("run {}: preview export failed, so there is no build to archive", run.getId());
+            return;
+        }
+        try {
+            if (!archive.archiveLive(run.getProjectId(), run.getId())) {
+                log.warn("run {}: no preview build to archive", run.getId());
+            }
+        } catch (RuntimeException e) {
+            log.warn("run {}: preview archive failed: {}", run.getId(), e.getMessage());
         }
     }
 
@@ -423,6 +549,8 @@ public class RunOrchestrator {
                 return guarded(ctx, engine.name(),
                         t -> engine.run(req, ctx.sandbox(), (type, payload) -> events.publish(runId, type, engine.name(), redactor.redact(payload)), t));
             } catch (EngineException e) {
+                // Retrying in a dead container only burns the backoff: let the run move to a new sandbox now.
+                if (!ctx.sandbox().alive()) throw new SandboxLostException(engine.name() + " call lost its sandbox", e);
                 if (!e.retryable() || attempt > o.maxEngineRetries()) throw e;
                 Duration delay = e.retryAfter().orElse(o.retryBaseDelay().multipliedBy(1L << (attempt - 1)));
                 events.publish(runId, RunEventType.RETRY_SCHEDULED, engine.name(),
@@ -500,6 +628,7 @@ public class RunOrchestrator {
     }
 
     private void finish(long runId, RunStatus status, String reason, String commit) {
+        exportFailed.remove(runId);
         store.finishRun(runId, status, reason, commit);
         events.publish(runId, RunEventType.RUN_FINISHED, SYSTEM, mapOf("status", status, "reason", reason, "commit", commit));
     }

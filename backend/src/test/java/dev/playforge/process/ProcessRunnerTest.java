@@ -51,6 +51,13 @@ class ProcessRunnerTest {
     }
 
     @Test
+    void runsInTheGivenWorkingDirectory(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        List<String> lines = new CopyOnWriteArrayList<>();
+        runner.run(child("cwd"), dir, Map.of(), null, T, new CancellationToken(), lines::add);
+        assertThat(java.nio.file.Path.of(lines.getFirst()).toRealPath()).isEqualTo(dir.toRealPath());
+    }
+
+    @Test
     void nonZeroExitAndStderrTail() {
         ExecResult r = runner.run(child("fail"), Map.of(), null, T, new CancellationToken(), l -> { });
         assertThat(r.exitCode()).isEqualTo(3);

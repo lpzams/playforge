@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import type { RunView } from './api/types';
 import { createMemoryHistory, createRouter } from 'vue-router';
 
 /** A real in-memory router (routes are stubs) so components can navigate in tests. */
@@ -6,7 +7,7 @@ export function testRouter() {
   const stub = { template: '<div />' };
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: stub }, { path: '/projects/:id', component: stub }],
+    routes: [{ path: '/', component: stub }, { path: '/projects/:id', component: stub }, { path: '/setup', component: stub }],
   });
   return router;
 }
@@ -30,3 +31,13 @@ export function stubApi(routes: [string, RegExp, Handler][]) {
 
 export const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+
+/** A RunView with defaults for every field; tests override what they care about. */
+export function runView(overrides: Partial<RunView> & Pick<RunView, 'id' | 'projectId'>): RunView {
+  return {
+    instruction: '躲陨石', status: 'SUCCEEDED', error: null, baseCommit: null, resultCommit: null,
+    createdAt: '2026-11-15T00:00:00Z', startedAt: null, finishedAt: null, steps: [],
+    kind: 'GENERATE', restoredFrom: null, restorable: false,
+    ...overrides,
+  };
+}

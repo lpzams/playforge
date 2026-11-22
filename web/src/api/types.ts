@@ -24,6 +24,12 @@ export interface RunView {
   startedAt: string | null;
   finishedAt: string | null;
   steps: StepView[];
+  /** GENERATE: made by the AI; RESTORE: an earlier version brought back as-is (no steps, no quota). */
+  kind: 'GENERATE' | 'RESTORE';
+  /** For RESTORE: the id of the run that was brought back. */
+  restoredFrom: number | null;
+  /** Can be brought back in seconds: succeeded, archived, and not the version being played now. */
+  restorable: boolean;
   /** Areas the player marked on a screenshot for this request (image at /api/runs/{id}/markup.png). */
   markup?: { canvas: { width: number; height: number }; boxes: { x: number; y: number; w: number; h: number }[] } | null;
 }
@@ -35,6 +41,14 @@ export interface ProjectView {
   createdAt: string;
   previewAvailable: boolean;
   runs: RunView[];
+}
+
+/** POST /api/projects/{id}/publish: the game was written into showcase/site; pushHint is the git command to publish it. */
+export interface PublishResult {
+  added: boolean;
+  slug: string;
+  pushHint: string;
+  siteUrl: string;
 }
 
 export interface Created {
@@ -50,4 +64,18 @@ export interface RunEvent {
   type: string;
   source: string;
   payload: Record<string, unknown>;
+}
+
+/** One environment check from GET /api/setup. fix is a human instruction or command, null when ok. */
+export interface SetupCheck {
+  id: string;
+  label: string;
+  ok: boolean;
+  detail: string;
+  fix: string | null;
+}
+
+export interface SetupView {
+  ready: boolean;
+  checks: SetupCheck[];
 }

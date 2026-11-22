@@ -55,7 +55,29 @@ public class RunStore {
         r.setProjectId(projectId);
         r.setInstruction(instruction);
         r.setStatus(RunStatus.QUEUED);
+        r.setKind(RunKind.GENERATE);
         r.setCreatedAt(Instant.now());
+        runs.insert(r);
+        return r;
+    }
+
+    /**
+     * Records a finished RESTORE run in one insert: it is never QUEUED/RUNNING, so recovery can't mistake it for
+     * an interrupted generation.
+     */
+    public Run recordRestore(String projectId, long restoredFrom, String instruction, String baseCommit,
+                             String resultCommit, Instant startedAt) {
+        Run r = new Run();
+        r.setProjectId(projectId);
+        r.setKind(RunKind.RESTORE);
+        r.setRestoredFrom(restoredFrom);
+        r.setInstruction(instruction);
+        r.setStatus(RunStatus.SUCCEEDED);
+        r.setBaseCommit(baseCommit);
+        r.setResultCommit(resultCommit);
+        r.setCreatedAt(startedAt);
+        r.setStartedAt(startedAt);
+        r.setFinishedAt(Instant.now());
         runs.insert(r);
         return r;
     }

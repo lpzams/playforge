@@ -2,6 +2,7 @@ package dev.playforge.api;
 
 import dev.playforge.api.dto.RunView;
 import dev.playforge.orchestration.RunExecutor;
+import dev.playforge.orchestration.RunRestorer;
 import dev.playforge.run.Run;
 import dev.playforge.run.MarkupImages;
 import dev.playforge.run.RunStore;
@@ -21,11 +22,15 @@ import java.util.NoSuchElementException;
 @RequestMapping("/api/runs")
 public class RunController {
 
+    static final String ALREADY_FINISHED = "这一版已经结束，不能取消";
+
     private final RunStore store;
     private final RunExecutor executor;
     private final MarkupImages images;
+    private final RunRestorer restorer;
 
-    public RunController(RunStore store, RunExecutor executor, MarkupImages images) {
+    public RunController(RunStore store, RunExecutor executor, MarkupImages images, RunRestorer restorer) {
+        this.restorer = restorer;
         this.store = store;
         this.executor = executor;
         this.images = images;
@@ -34,7 +39,8 @@ public class RunController {
     @GetMapping("/{runId}")
     public RunView get(@PathVariable long runId) {
         Run run = store.getRun(runId);
-        return RunView.of(run, store.listSteps(runId));
+        boolean restorable = restorer.restorable(run, RunRestorer.liveRunId(store.listRuns(run.getProjectId())));
+        return RunView.of(run, store.listSteps(runId), restorable);
     }
 
     /** The marked screenshot of a follow-up run (immutable once stored). */
@@ -51,7 +57,7 @@ public class RunController {
     @PostMapping("/{runId}/cancel")
     public ResponseEntity<Void> cancel(@PathVariable long runId) {
         store.getRun(runId); // 404 if unknown
-        if (!executor.cancel(runId)) throw new ConflictException("run " + runId + " is already finished");
+        if (!executor.cancel(runId)) throw new ConflictException(ALREADY_FINISHED);
         return ResponseEntity.accepted().build();
     }
 }

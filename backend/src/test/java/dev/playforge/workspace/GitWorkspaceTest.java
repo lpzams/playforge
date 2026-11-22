@@ -1,12 +1,17 @@
 package dev.playforge.workspace;
 
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.revwalk.RevCommit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GitWorkspaceTest {
 
@@ -21,6 +26,28 @@ class GitWorkspaceTest {
             String hash = ws.commitAll("first");
             assertThat(hash).matches("[0-9a-f]{40}");
             assertThat(ws.head()).contains(hash);
+        }
+    }
+
+    @Test
+    void openExistingCreatesNothingAndChecksCommits() throws Exception {
+        Path missing = dir.resolve("missing");
+        assertThat(GitWorkspace.openExisting(missing)).isEmpty();
+        assertThat(missing).doesNotExist();
+        Files.createDirectories(missing);
+        assertThat(GitWorkspace.openExisting(missing)).isEmpty(); // a directory without a repo
+        assertThat(missing.resolve(".git")).doesNotExist();
+
+        String hash;
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "hello");
+            hash = ws.commitAll("first");
+        }
+        try (GitWorkspace ws = GitWorkspace.openExisting(dir).orElseThrow()) {
+            assertThat(ws.hasCommit(hash)).isTrue();
+            assertThat(ws.hasCommit("0123456789abcdef0123456789abcdef01234567")).isFalse();
+            assertThat(ws.hasCommit("no-such-ref")).isFalse();
+            assertThat(ws.hasCommit(null)).isFalse();
         }
     }
 
@@ -118,6 +145,81 @@ class GitWorkspaceTest {
             String second = ws.commitAll("delete");
             assertThat(second).isNotEqualTo(first);
             assertThat(ws.diffWorkingTree(second)).isEmpty();
+        }
+    }
+
+    @Test
+    void restoreTreeMakesANewCommitWithTheOldVersionsFiles() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            String v2 = ws.commitAll("v2");
+
+            String restored = ws.restoreTree(v1, "restore: 回到第 1 版");
+
+            assertThat(restored).matches("[0-9a-f]{40}").isNotEqualTo(v1).isNotEqualTo(v2);
+            assertThat(ws.head()).contains(restored);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v1");
+            assertThat(dir.resolve("b.txt")).doesNotExist();
+            assertThat(ws.diffWorkingTree(v1)).isEmpty();
+            assertThat(ws.diffWorkingTree(restored)).isEmpty();
+            try (Git git = Git.open(dir.toFile())) {
+                List<RevCommit> log = new ArrayList<>();
+                git.log().call().forEach(log::add);
+                assertThat(log).extracting(RevCommit::getName).containsExactly(restored, v2, v1);
+                assertThat(log.get(0).getParent(0).getName()).isEqualTo(v2);
+                assertThat(log.get(0).getFullMessage()).isEqualTo("restore: 回到第 1 版");
+            }
+        }
+    }
+
+    @Test
+    void restoreTreeOfTheCurrentTreeStillCommits() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            String restored = ws.restoreTree(v1, "restore");
+            assertThat(restored).isNotEqualTo(v1);
+            assertThat(ws.head()).contains(restored);
+        }
+    }
+
+    @Test
+    void restoreTreeThatFailsBetweenTheResetsPutsTheRepoBack() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            String v2 = ws.commitAll("v2");
+
+            assertThatThrownBy(() -> ws.restoreTree(v1, "restore", () -> {
+                throw new IllegalStateException("boom between the resets");
+            })).hasMessageContaining("boom between the resets");
+
+            assertThat(ws.head()).contains(v2);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v2");
+            assertThat(Files.readString(dir.resolve("b.txt"))).isEqualTo("added later");
+            assertThat(ws.diffWorkingTree(v2)).isEmpty();
+        }
+    }
+
+    @Test
+    void resetHardMovesHeadAndWorkingTreeBack() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "v1");
+            String v1 = ws.commitAll("v1");
+            Files.writeString(dir.resolve("a.txt"), "v2");
+            Files.writeString(dir.resolve("b.txt"), "added later");
+            ws.commitAll("v2");
+
+            ws.resetHard(v1);
+
+            assertThat(ws.head()).contains(v1);
+            assertThat(Files.readString(dir.resolve("a.txt"))).isEqualTo("v1");
+            assertThat(dir.resolve("b.txt")).doesNotExist();
         }
     }
 }

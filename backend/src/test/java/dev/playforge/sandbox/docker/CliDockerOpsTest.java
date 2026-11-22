@@ -214,4 +214,26 @@ class CliDockerOpsTest {
         ops.removeNamed("playforge-egress");
         assertThat(runner.cmds.getFirst()).containsExactly("docker", "rm", "-f", "playforge-egress");
     }
+
+    @Test
+    void imageExistsInspectsTheImage() {
+        assertThat(ops.imageExists("playforge-sandbox:p4")).isTrue();
+        List<String> cmd = runner.cmds.getFirst();
+        assertThat(cmd).startsWith("docker", "image", "inspect").endsWith("playforge-sandbox:p4");
+        assertThat(cmd).noneMatch(a -> a.contains("\"")); // Windows mangles quotes in arguments
+
+        runner.exit = c -> 1;
+        assertThat(ops.imageExists("missing:tag")).isFalse();
+    }
+
+    @Test
+    void serverVersionIsTheDaemonVersionOrNull() {
+        runner.stdout = "29.1.3\n";
+        assertThat(ops.serverVersion()).isEqualTo("29.1.3");
+        assertThat(ops.available()).isTrue();
+
+        runner.exit = c -> 1;
+        assertThat(ops.serverVersion()).isNull();
+        assertThat(ops.available()).isFalse();
+    }
 }

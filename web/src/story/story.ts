@@ -92,11 +92,25 @@ const arr = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param opts.followUp   a version after the first: Claude changes existing code instead of writing a first version
  * @param previewBase where the latest build is served ("/preview/<id>/"), for the AI player's screenshots;
  *                    null for older versions, whose screenshots were replaced by the latest build's
+ * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
  */
-export function buildStory(events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean }): Story {
+export function buildStory(
+  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null },
+): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
   const finished = (finishedEvent?.payload.status as RunStatus | undefined) ?? null;
+  if (opts.restoredVersion != null) {
+    // A restore copies an archived version back: there are no steps to tell.
+    return {
+      entries: [{
+        key: 'restore', actor: 'Git', cls: 'git', mono: 'G', running: false, time: '',
+        lines: [`直接恢复了第 ${opts.restoredVersion} 版的代码和游戏，没有重新生成，也没有消耗额度。`],
+        quotes: [], failures: [], checks: '', ai: null, hints: [], blocked: '',
+      }],
+      note: null, finished, reason: (finishedEvent?.payload.reason as string | null | undefined) ?? null,
+    };
+  }
   const entries: Entry[] = [];
   let reviews = 0;
   let note: string | null = null;
@@ -208,4 +222,72 @@ function aiBlock(ai: Record<string, unknown> | undefined, previewBase: string | 
     ? `AI 试玩员又亲自玩了一局，${items.length} 项检查里有 ${missed} 项没过${ai.waived ? '（修复轮数已用完，按硬性检查放行）' : '：'}`
     : `AI 试玩员又亲自玩了一局，${items.length} 项检查全部通过：`;
   return { lead, bad: missed > 0 && !ai.waived, items, shots };
+}
+
+// ---------- after a failure: what to try next ----------
+
+export type FailureKind = 'timeout' | 'playtest' | 'step' | 'sandbox' | 'other';
+
+/** Classifies a failed run's error the way eval/metrics.mjs failureReason does. */
+export function failureKind(error: string | null | undefined): FailureKind {
+  const err = error ?? '';
+  if (err === 'run timeout') return 'timeout';
+  if (err.startsWith('playtest still failing')) return 'playtest';
+  // Only the steps that call a model engine; PLAYTEST/COMMIT failing says nothing about the model service.
+  if (/^(CODE|FIX|REVIEW) step failed/.test(err)) return 'step';
+  if (err.startsWith('sandbox lost')) return 'sandbox';
+  return 'other';
+}
+
+const ADVICE: Record<FailureKind, string | null> = {
+  timeout: '这次需求可能太大了，试试拆成两步：先做核心玩法，再追加细节。',
+  playtest: 'AI 试了几次都没修好这个问题，可以换个说法，或者在需求里说清楚操作方式。',
+  step: '模型服务出了问题，先到「自检」看看连通性，再重试。',
+  sandbox: 'Docker 不太稳定，确认 Docker Desktop 正常后再重试。',
+  other: null,
+};
+
+export const adviceFor = (kind: FailureKind) => ADVICE[kind];
+
+// ---------- cost: time and tokens ----------
+
+export interface EngineUsage { source: string; label: string; inputTokens: number; outputTokens: number }
+/** ms: from the first event to RUN_FINISHED (or to now while running); null without events. */
+export interface RunCost { ms: number | null; engines: EngineUsage[] }
+
+const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
+
+/** Time spent and tokens used per engine (summed USAGE events), from a run's event log. */
+export function runCost(events: RunEvent[], now = Date.now()): RunCost {
+  if (!events.length) return { ms: null, engines: [] };
+  const start = Date.parse(events[0].ts);
+  const finished = events.find((e) => e.type === 'RUN_FINISHED');
+  const end = finished ? Date.parse(finished.ts) : Math.max(now, Date.parse(events[events.length - 1].ts));
+  const bySource = new Map<string, EngineUsage>();
+  for (const e of events) {
+    if (e.type !== 'USAGE') continue;
+    const u = bySource.get(e.source) ?? { source: e.source, label: ENGINE_LABELS[e.source] ?? e.source, inputTokens: 0, outputTokens: 0 };
+    u.inputTokens += Number(e.payload.inputTokens) || 0;
+    u.outputTokens += Number(e.payload.outputTokens) || 0;
+    bySource.set(e.source, u);
+  }
+  const rank = (s: string) => { const i = Object.keys(ENGINE_LABELS).indexOf(s); return i < 0 ? 99 : i; };
+  const engines = [...bySource.values()].sort((a, b) => rank(a.source) - rank(b.source));
+  return { ms: Math.max(0, end - start), engines };
+}
+
+const oneDecimal = (n: number) => String(Math.round(n * 10) / 10);
+
+/** 341000 → "34.1 万", 8700 → "8.7 千", 950 → "950". */
+export function formatTokens(n: number) {
+  if (Math.round(n / 1000 * 10) / 10 >= 10) return `${oneDecimal(n / 10_000)} 万`;
+  if (n >= 1000) return `${oneDecimal(n / 1000)} 千`;
+  return String(n);
+}
+
+/** "用时 2 分 41 秒 · Claude 输入 34.1 万 / 输出 8.7 千 token"; '' without events. */
+export function costLine(c: RunCost) {
+  if (c.ms == null) return '';
+  return [`用时 ${duration(c.ms)}`,
+    ...c.engines.map((u) => `${u.label} 输入 ${formatTokens(u.inputTokens)} / 输出 ${formatTokens(u.outputTokens)} token`)].join(' · ');
 }
