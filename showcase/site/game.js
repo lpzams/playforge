@@ -51,6 +51,8 @@ function entry(seg, reviewNo, showShots = false) {
   } else if (seg.type === 'COMMIT') {
     said('提交代码，游戏上线。');
   }
+  const blocked = StoryLines.blockedLine(seg.events);
+  if (blocked) body.push(el('p', { class: 'checklist' }, blocked));
 
   return el('li', { class: 'entry' },
     el('div', { class: `who ${cls}` }, mono),
@@ -98,10 +100,22 @@ function judgeEntry(seg) {
       (fun.suggestions || []).length ? el('ul', { class: 'ai-checks hint' }, ...fun.suggestions.map((s) => el('li', {}, s))) : null));
 }
 
+/** The request that started a run, with what the run cost (time and tokens) underneath. */
+function requestEntry(game, run, i) {
+  const cost = StoryLines.costLine(StoryLines.runCost(run.events));
+  return el('li', { class: 'entry' },
+    el('div', { class: 'who user' }, '需'),
+    el('div', {},
+      el('div', { class: 'entry-head' }, el('span', { class: 'name' }, i ? '修改需求' : '一句话需求')),
+      el('p', { class: 'entry-text' }, run.instruction || game.prompt),
+      cost ? el('p', { class: 'cost' }, cost) : null));
+}
+
 function story(game) {
   const items = [];
-  for (const run of game.runs) {
+  for (const [i, run] of game.runs.entries()) {
     let reviews = 0;
+    items.push(requestEntry(game, run, i));
     const segs = segments(run);
     const lastPlaytest = run === game.runs[game.runs.length - 1] ? segs.filter((s) => s.type === 'PLAYTEST').pop() : null;
     for (const seg of segs) {
