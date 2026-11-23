@@ -112,9 +112,12 @@ public class SetupChecker {
     public synchronized SetupReport report(boolean fresh) {
         long now = clock.getAsLong();
         if (!fresh && cached != null && now - cachedAt < CACHE_FOR.toNanos()) return cached;
-        cached = check();
+        SetupReport report = check();
+        // Only a passing report is cached: a failure (e.g. Docker busy right after startup) must not linger for 30 s,
+        // and once the user fixes something the next look shows it.
+        cached = report.ready() ? report : null;
         cachedAt = clock.getAsLong();
-        return cached;
+        return report;
     }
 
     /** Runs every applicable check now (uncached). */
@@ -141,8 +144,8 @@ public class SetupChecker {
                 if (sandbox.egressEnabled()) dependent.add(gatewaySpec());
                 List<Spec> reach = new ArrayList<>();
                 if (sandbox.egressEnabled()) {
-                    if (usesEngine("claude")) reach.add(reachSpec("claude-api", "Claude 服务连通", "api.anthropic.com", "/v1/models"));
-                    if (usesEngine("codex")) reach.add(reachSpec("codex-api", "Codex 服务连通", "chatgpt.com", "/backend-api/ps/mcp"));
+                    if (usesEngine("claude")) reach.add(reachSpec("claude-api", "Claude 服务连通", "api.anthropic.com"));
+                    if (usesEngine("codex")) reach.add(reachSpec("codex-api", "Codex 服务连通", "chatgpt.com"));
                 }
                 if (d.ok()) {
                     List<Pending> pending = dependent.stream().map(s -> submit(exec, s)).toList();
@@ -196,25 +199,32 @@ public class SetupChecker {
     }
 
     /**
-     * Whether the model service answers from where sandboxes go out (the gateway), without credentials, so it costs
-     * no quota. Any HTTP answer counts as reachable except 451: the service refusing the network's exit region (what
-     * a proxy node in an unsupported region gets). The script has no double quotes: Windows mangles them in args.
+     * Whether the model service answers from where sandboxes go out (the gateway). It fetches the service's Cloudflare
+     * diagnostics page /cdn-cgi/trace: no credentials, no quota, 200 when reachable, and it tells which exit region
+     * the service sees. Not an API endpoint: those answer credential-less requests with errors (chatgpt.com answered
+     * 451 "no_biscuit_no_service"), which once read as a region block while the service was reachable.
+     * The script has no double quotes: Windows mangles them in process arguments.
      */
-    private Spec reachSpec(String id, String label, String host, String path) {
-        String url = "https://" + host + path;
+    private Spec reachSpec(String id, String label, String host) {
+        String url = "https://" + host + "/cdn-cgi/trace";
         String script = "fetch('" + url + "',{signal:AbortSignal.timeout(3000)})"
-                + ".then(r=>console.log(r.status),e=>console.log('ERR '+((e.cause&&e.cause.code)||e.name)))";
+                + ".then(async r=>{const m=/loc=(\\w+)/.exec(await r.text());console.log(r.status+' '+(m?m[1]:'-'))},"
+                + "e=>console.log('ERR '+((e.cause&&e.cause.code)||e.name)))";
         return new Spec(id, label,
-                "检查代理 / VPN：模型服务会拒绝不受支持地区的出口 IP（HTTP 451），连不上时多半是代理没覆盖 Docker 的流量；"
-                        + "切换到受支持地区的节点后点「重新检查」",
+                "沙箱的流量从网关容器直接出网：连不上时检查代理 / VPN 是否覆盖了 Docker 的流量（例如开启 TUN 模式），"
+                        + "或者网络是否在抖动，稍后点「重新检查」",
                 () -> {
                     List<String> out = new ArrayList<>();
                     docker.exec(EgressGateway.Names.APP.container(), List.of("node", "-e", script), null,
                             Duration.ofSeconds(5), new CancellationToken(), out::add);
                     String answer = out.stream().map(String::trim).filter(l -> !l.isEmpty()).reduce((a, b) -> b).orElse("");
                     if (answer.startsWith("ERR")) return new Outcome(false, "连不上 " + host + "（" + answer.substring(3).trim() + "）");
-                    if (answer.equals("451")) return new Outcome(false, host + " 拒绝了当前网络出口（HTTP 451，地区不受支持）");
-                    if (answer.matches("\\d{3}")) return new Outcome(true, "可以连到 " + host + "（HTTP " + answer + "）");
+                    String[] parts = answer.split(" ");
+                    if (parts[0].equals("200")) {
+                        String region = parts.length > 1 && !parts[1].equals("-") ? "，服务看到的出口地区：" + parts[1] : "";
+                        return new Outcome(true, "可以连到 " + host + region);
+                    }
+                    if (parts[0].matches("\\d{3}")) return new Outcome(false, host + " 返回了 HTTP " + parts[0]);
                     return new Outcome(false, "检查 " + host + " 时没有得到结果");
                 });
     }

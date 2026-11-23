@@ -34,7 +34,7 @@ class SetupCheckerTest {
         volatile Duration imageDelay = Duration.ZERO;
         volatile RuntimeException gatewayError;
         /** What the reachability probe in the gateway prints, per host: an HTTP status or "ERR <code>". */
-        final Map<String, String> reach = new java.util.concurrent.ConcurrentHashMap<>(Map.of("api.anthropic.com", "401", "chatgpt.com", "405"));
+        final Map<String, String> reach = new java.util.concurrent.ConcurrentHashMap<>(Map.of("api.anthropic.com", "200 US", "chatgpt.com", "200 CA"));
         final List<List<String>> execs = new java.util.concurrent.CopyOnWriteArrayList<>();
         final List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
 
@@ -270,16 +270,28 @@ class SetupCheckerTest {
     }
 
     @Test
-    void aServiceThatRefusesTheNetworkRegionIsNotReady() {
-        // Today's outage: OpenAI answered 451 to the proxy's exit node, Codex retried and every review failed.
-        docker.reach.put("chatgpt.com", "451");
+    void aReachableServiceReportsTheExitRegionItSees() {
         SetupReport r = real().check();
+        assertThat(find(r, "codex-api").ok()).isTrue();
+        assertThat(find(r, "codex-api").detail()).contains("chatgpt.com").contains("CA");
+        assertThat(find(r, "claude-api").detail()).contains("api.anthropic.com").contains("US");
+    }
 
+    @Test
+    void probesTheCredentialFreeDiagnosticsPageNotAnApiEndpoint() {
+        // An API endpoint answers credential-less requests with errors (chatgpt.com said 451 "no_biscuit_no_service"),
+        // which once read as "region refused" while the service was reachable. /cdn-cgi/trace needs no credentials.
+        real().check();
+        assertThat(docker.execs).allSatisfy(cmd -> assertThat(String.join(" ", cmd)).contains("/cdn-cgi/trace"));
+    }
+
+    @Test
+    void aServiceAnsweringWithAnErrorStatusIsNotReady() {
+        docker.reach.put("chatgpt.com", "403 -");
+        SetupReport r = real().check();
         SetupReport.Check codex = find(r, "codex-api");
         assertThat(codex.ok()).isFalse();
-        assertThat(codex.detail()).contains("451").contains("chatgpt.com");
-        assertThat(codex.fix()).contains("代理");
-        assertThat(find(r, "claude-api").ok()).isTrue();
+        assertThat(codex.detail()).contains("chatgpt.com").contains("403");
         assertThat(r.ready()).isFalse();
     }
 
@@ -337,7 +349,24 @@ class SetupCheckerTest {
 
         assertThat(fresh.ready()).isFalse();
         assertThat(countVersionCalls()).isEqualTo(2);
-        assertThat(checker.report(false)).isSameAs(fresh).isNotSameAs(first);
+        docker.image = true;
+        SetupReport ok = checker.report(true);
+        assertThat(checker.report(false)).isSameAs(ok).isNotSameAs(first);
+    }
+
+    @Test
+    void aFailingReportIsNotCached() {
+        // Right after startup Docker is busy creating the gateway and the pool, so a check can time out once.
+        // Caching that failure would show "还有 N 项没准备好" on the home page for 30 s although all is fine.
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+        docker.version = null;
+
+        assertThat(checker.report(false).ready()).isFalse();
+        docker.version = "29.1.3";
+        assertThat(checker.report(false).ready()).isTrue();
+        assertThat(countVersionCalls()).isEqualTo(2);
     }
 
     @Test

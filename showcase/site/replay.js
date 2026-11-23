@@ -73,8 +73,10 @@ function buildBeats(game) {
 
   for (const run of game.runs) {
     const segs = segments(run);
+    // The cost line under the request counts up as the replay goes: time and tokens of the log so far.
+    const costSoFar = (e) => StoryLines.costLine(StoryLines.runCost(run.events.slice(0, run.events.indexOf(e) + 1)));
     const first = run.events[0];
-    if (first) push('prompt', { text: run.prompt || game.prompt }, first.ts, typing(run.prompt || game.prompt, TYPE_TEXT * 1.5, 2500));
+    if (first) push('prompt', { text: run.instruction || game.prompt }, first.ts, typing(run.instruction || game.prompt, TYPE_TEXT * 1.5, 2500));
     for (const seg of segs) {
       push('step', seg, seg.start);
       // In a PLAYTEST step Claude speaks twice: first as the AI player (writes the playthrough), then, after the
@@ -117,6 +119,9 @@ function buildBeats(game) {
           push('say', { text }, e.ts, typing(text, TYPE_TEXT, 6000));
         } else if (e.type === 'USAGE') {
           push('usage', p, e.ts);
+          beats[beats.length - 1].cost = costSoFar(e);
+        } else if (e.type === 'NETWORK_BLOCKED') {
+          push('blocked', { text: StoryLines.blockedLine(seg.events.slice(0, seg.events.indexOf(e) + 1)) }, e.ts);
         } else if (e.type === 'REVIEW_RESULT') {
           const n = (p.issues || []).reduce((s, i) => s + i.message.length, 0);
           push('review', { issues: p.issues || [] }, e.ts, typing('x'.repeat(n), TYPE_TEXT * 2, 5000));
@@ -131,6 +136,8 @@ function buildBeats(game) {
         }
       }
       push('done', seg, seg.end);
+      const lastEvent = seg.events[seg.events.length - 1];
+      if (lastEvent) beats[beats.length - 1].cost = costSoFar(lastEvent);
     }
   }
   return { beats, total: prevEnd + 600 };
@@ -154,7 +161,8 @@ function setupReplay(game, restoreStatic) {
 
   let now = 0; let speed = 1; let playing = false; let applied = 0; let raf = 0; let last = 0; let follow = true;
   let anims = []; // { node, kind: 'chars'|'lines', full, start, dur, owner }
-  let cur = null; // the step entry being built: { body, status, waiting, seg, tokens }
+  let cur = null; // the step entry being built: { body, status, waiting, seg, tokens, blocked }
+  let costNode = null; // the cost line under the current run's request
   const stepNo = { n: 0 };
 
   // ---------- rendering ----------
@@ -164,11 +172,13 @@ function setupReplay(game, restoreStatic) {
 
   const apply = (b) => {
     const d = b.data;
+    if (b.cost && costNode) costNode.textContent = b.cost;
     switch (b.kind) {
       case 'prompt': {
         const text = el('p', { class: 'entry-text say' });
+        costNode = el('p', { class: 'cost' });
         const li = el('li', { class: 'entry' }, el('div', { class: 'who user' }, '需'),
-          el('div', {}, el('div', { class: 'entry-head' }, el('span', { class: 'name' }, '一句话需求')), text));
+          el('div', {}, el('div', { class: 'entry-head' }, el('span', { class: 'name' }, '一句话需求')), text, costNode));
         feed.append(li);
         anims.push({ node: text, kind: 'chars', full: d.text, start: b.t, dur: b.dur, owner: null });
         break;
@@ -205,6 +215,11 @@ function setupReplay(game, restoreStatic) {
         break;
       }
       case 'usage': cur.tokens += Number(d.inputTokens || 0) + Number(d.outputTokens || 0); break;
+      case 'blocked':
+        if (!cur) break;
+        if (!cur.blocked) cur.blocked = add(el('p', { class: 'checklist' }));
+        cur.blocked.textContent = d.text;
+        break;
       case 'review': {
         const blockers = d.issues.filter((i) => i.severity === 'BLOCKER');
         add(el('p', { class: 'entry-text' }, !d.issues.length ? '审查通过，没有发现问题。'
@@ -283,6 +298,7 @@ function setupReplay(game, restoreStatic) {
       case 'done': {
         if (!cur) break;
         cur.waiting.remove();
+        if (cur.blocked) cur.body.append(cur.blocked); // like the static story: last line of the step
         cur.status.className = '';
         cur.status.textContent = [duration(d.ms), cur.tokens ? `${(cur.tokens / 10000).toFixed(1)} 万 tokens` : null].filter(Boolean).join(' · ');
         cur.body.parentElement.classList.remove('active');
@@ -310,7 +326,7 @@ function setupReplay(game, restoreStatic) {
     if (cur) cur.waiting.hidden = !cur.waiting.textContent || anims.some((a) => a.owner === cur);
   };
 
-  const reset = () => { feed.replaceChildren(); anims = []; cur = null; applied = 0; stepNo.n = 0; };
+  const reset = () => { feed.replaceChildren(); anims = []; cur = null; costNode = null; applied = 0; stepNo.n = 0; };
   const advance = () => {
     while (applied < beats.length && beats[applied].t <= now) apply(beats[applied++]);
     updateAnims();

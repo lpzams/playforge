@@ -26,8 +26,20 @@ import java.util.Map;
 @Component
 public class CodexCliEngine implements AgentEngine {
 
+    /**
+     * A reviewer only needs the model, the shell and file reads. By default Codex also syncs remote plugins/apps on
+     * startup (downloads from *.oaiusercontent.com) and reports to ab.chatgpt.com; the egress gateway refuses both, so
+     * every review logged blocked requests. Those features and the browser/computer tools are switched off here.
+     * No double quotes in args: Windows mangles them when Java starts the process.
+     */
     static final List<String> COMMAND = List.of("codex", "exec", "--json", "--sandbox", "danger-full-access",
-            "--skip-git-repo-check", "-");
+            "--skip-git-repo-check",
+            "--disable", "plugins", "--disable", "remote_plugin", "--disable", "plugin_discovery_prefetch",
+            "--disable", "plugin_sharing", "--disable", "apps",
+            "--disable", "browser_use", "--disable", "browser_use_external", "--disable", "in_app_browser",
+            "--disable", "computer_use", "--disable", "skill_mcp_dependency_install",
+            "-c", "analytics.enabled=false",
+            "-");
 
     @Override
     public String name() {
