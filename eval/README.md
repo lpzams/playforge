@@ -40,3 +40,14 @@ node eval/run.mjs --label no-art --only arcade-1,catch-1,jump-1,shoot-1
 # 正常（开启）启动后端
 node eval/run.mjs --label art --only arcade-1,catch-1,jump-1,shoot-1
 ```
+
+## 对比实验：单 Agent 对照组
+
+`--pipeline single` 创建的项目走单 Agent 流程：同样的模型、提示词、沙箱和美术指引写一遍代码，然后用同一套硬性检查和 AI 试玩员测一遍，但**只记录、不修复**，无论结果如何都提交并导出预览（不经审查和修复循环时会交到用户手里的东西）。报告标题会注明"单 Agent 对照"；这时"成功率"只表示交付了，质量要看试玩结果和评委分。
+
+```bash
+node eval/run.mjs --label solo --pipeline single --only arcade-1,catch-1,jump-1,shoot-1
+node eval/run.mjs --label full --only arcade-1,catch-1,jump-1,shoot-1
+```
+
+两边的 AI 试玩脚本是各自根据自己的代码写的，不是同一份，比较时要说明。
