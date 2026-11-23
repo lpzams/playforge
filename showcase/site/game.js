@@ -224,6 +224,78 @@ function guard(game) {
   return [el('h2', {}, '平台拦下了什么'), el('p', { class: 'story-sub' }, '同一个需求：直接让 AI 写，和交给 PlayForge 写。'), el('div', { class: 'compare' }, before, after)];
 }
 
+const archUrl = (g) => `architecture.html?id=${encodeURIComponent(g.id)}`;
+const layerTag = (item) => el('span', { class: `layer-tag ${item.layer}` }, item.label);
+
+/** One side of the comparison: the result as delivered, with the same measures on both sides. */
+function sideMetrics(m, run, process) {
+  const row = (k, v, bad, list) => el('div', { class: 'metric' },
+    el('dt', {}, k),
+    el('dd', {}, el('span', { class: bad ? 'bad' : 'good' }, v),
+      list && list.length ? el('ul', { class: 'metric-fails' }, ...list.map((t) => el('li', {}, t))) : null));
+  const ms = StoryLines.runCost(run.events).ms;
+  return el('dl', { class: 'metrics' },
+    row('硬性检查', `${m.checks.passed}/${m.checks.total} 项通过`, m.checks.passed < m.checks.total, m.checks.failed.map((c) => c.text)),
+    row('AI 实玩', Compare.aiLine(m).replace(/^AI 实玩 ?/, ''), m.ai.state === 'ran' && m.ai.passed < m.ai.total, m.ai.failed),
+    m.fun ? row('AI 评委', scoreLine(m.fun.scores), false) : null,
+    el('div', { class: 'metric' }, el('dt', {}, '过程'), el('dd', {}, [process, ms != null ? `用时 ${duration(ms)}` : null].filter(Boolean).join(' · '))));
+}
+
+/**
+ * The real comparison, when the game has a single-agent control run of the same request: what one agent delivers on
+ * its own (playable) next to what PlayForge delivered, then where every difference came from — all from the events.
+ */
+function compareSection(game, baseline) {
+  const left = baseline.runs[0];
+  const right = game.runs[0];
+  const d = Compare.differences(left, right);
+
+  const frame = el('iframe', { src: playUrl(baseline), sandbox: SANDBOX, title: `${shortTitle(baseline.title)}（单 Agent 版本）`, allow: 'fullscreen', loading: 'lazy' });
+  const before = el('div', { class: 'side before' },
+    el('div', { class: 'side-title' }, '单 Agent 直接交付'),
+    el('p', { class: 'side-sub' }, '同一句需求，Claude 写完就交付：没有审查，试玩只记录、不打回。'),
+    el('div', { class: 'mini-stage' }, frame),
+    el('p', { class: 'mini-hint' }, '可以直接玩：点一下画面，再用键盘操作'),
+    sideMetrics(d.left, left, '没有审查 · 没有修复'));
+
+  const cover = thumb(game, 'mini-stage cover');
+  const toTop = el('a', { class: 'mini-hint', href: '#stage' }, '就是页面顶部这个游戏，回到上面去玩');
+  const after = el('div', { class: 'side after' },
+    el('div', { class: 'side-title' }, '经过 PlayForge'),
+    el('p', { class: 'side-sub' }, '同一句需求，要过 Codex 审查和浏览器试玩，没过就自动打回修改。'),
+    cover, toTop,
+    sideMetrics(d.right, right, `Codex 审查 ${d.right.reviews} 轮 · 修复 ${d.right.fixes} 轮`));
+
+  const why = [el('h3', { class: 'why-title' }, '差别从哪来')];
+  if (d.fixed.length) {
+    why.push(el('p', { class: 'why-lead' }, 'PlayForge 版本通过、单 Agent 版本没通过的检查：'),
+      el('ul', { class: 'why-list' }, ...d.fixed.map((x) => el('li', {}, layerTag(x), el('span', { class: 'why-text' }, x.text)))));
+  }
+  if (d.leftOnly.length) {
+    why.push(el('p', { class: 'why-lead' }, `单 Agent 版本 AI 实玩还有这些没过（PlayForge 一侧的试玩脚本没有完全相同的断言，它的 ${Compare.aiLine(d.right).replace(/^AI 实玩 ?/, '')}）：`),
+      el('ul', { class: 'why-list' }, ...d.leftOnly.map((t) => el('li', {}, layerTag({ layer: 'ai', label: Compare.LAYER_LABELS.ai }), el('span', { class: 'why-text' }, t)))));
+  }
+  if (d.intercepted.length) {
+    why.push(el('p', { class: 'why-lead' }, 'PlayForge 在生成过程中拦下的问题，每条是哪一环拦下的：'),
+      el('ul', { class: 'why-list' }, ...d.intercepted.map((x) => el('li', {}, layerTag(x),
+        el('span', { class: 'why-text' }, x.text, x.loc ? el('span', { class: 'loc' }, x.loc) : null,
+          el('span', { class: 'why-fix' }, `→ ${x.fix}`))))));
+  } else {
+    why.push(el('p', { class: 'why-lead' }, 'PlayForge 这次生成过程中没有拦下问题，每道关都一次通过。'));
+  }
+  const notes = ['两边用同一个模型、同一套提示词和同一套硬性检查；AI 试玩员各自读自己这一边的代码写试玩脚本，所以两边的 AI 实玩断言不完全相同。'];
+  if (game.runs.length > 1) notes.push('对比的是第 1 版（同一句需求）；页面顶部能玩的是最新一版。');
+
+  return [
+    el('div', { class: 'guard-head' },
+      el('div', {}, el('h2', {}, '单 Agent 和 PlayForge 的对照'), el('p', { class: 'story-sub' }, '同一句需求，分别交给一个 Agent 直接写，和交给 PlayForge 写。')),
+      el('a', { class: 'pill tonal', href: archUrl(game) }, '它是怎么做到的')),
+    el('div', { class: 'duel' }, before, after),
+    el('div', { class: 'why' }, ...why),
+    el('p', { class: 'fine-print' }, notes.join(' ')),
+  ];
+}
+
 const PAD = 10; // px of the game page background kept around its canvas (see hidpi.js)
 
 /**
@@ -277,7 +349,9 @@ async function main() {
   document.getElementById('game-prompt').textContent = game.prompt;
   mountGame(game, await canvasSize(game));
   const g = document.getElementById('guard');
-  g.replaceChildren(...guard(game));
+  const baseline = game.baseline ? data.baselines?.[game.baseline] : null;
+  g.replaceChildren(...(baseline ? compareSection(game, baseline) : guard(game)));
+  document.getElementById('arch-link').href = archUrl(game);
   g.hidden = false;
 
   document.getElementById('story-sub').textContent = `从一句话到能玩，一共 ${duration(a.totalMs)}。`;
