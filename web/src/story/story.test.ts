@@ -10,6 +10,33 @@ function ev(type: string, payload: Record<string, unknown>, atSec: number, sourc
 const step = (type: string, at: number, trigger = 'NONE') => ev('STEP_STARTED', { type, trigger, round: 0 }, at);
 
 describe('story', () => {
+  it('a single-agent run: the playtest only records, and a failing one is still committed', () => {
+    const events = [
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 1),
+      ev('STEP_FINISHED', { status: 'DONE' }, 20),
+      step('PLAYTEST', 20),
+      ev('PLAYTEST_RESULT', { passed: false, reportOnly: true, checks: [{ name: 'load', passed: true }, { name: 'restart', passed: false }] }, 30),
+      ev('STEP_FINISHED', { status: 'DONE' }, 31),
+      step('COMMIT', 31),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc1234def' }, 32),
+    ];
+    const s = buildStory(events, { previewBase: null, single: true });
+    expect(s.entries.map((e) => e.actor)).toEqual(['Claude', '自动试玩', 'Git']);
+    expect(s.entries[1].time).toBe('11 秒 · 仅记录，不触发修复');
+    expect(s.entries[1].lines).toEqual(['试玩没有通过：']);
+    expect(s.entries[1].failures).toHaveLength(1);
+    expect(s.entries[2].lines[0]).toBe('提交 abc1234，游戏上线。');
+    // The flag on the event alone is enough (replays without the run at hand).
+    expect(buildStory(events, { previewBase: null }).entries[1].time).toContain('仅记录，不触发修复');
+  });
+
+  it('a normal run never says its playtest is record-only', () => {
+    const s = buildStory([step('PLAYTEST', 0), ev('PLAYTEST_RESULT', { passed: true, checks: [{ name: 'load', passed: true }] }, 5)],
+      { previewBase: null });
+    expect(JSON.stringify(s.entries[0])).not.toContain('仅记录');
+  });
+
   it('tells which outbound requests the sandbox network refused in a step', () => {
     const s = buildStory([
       ev('RUN_STARTED', {}, 0),

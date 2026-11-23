@@ -38,8 +38,8 @@ function run(id: number, status: RunStatus, instruction = '躲陨石', extra: Pa
   return runView({ id, projectId: ID, instruction, status, ...extra });
 }
 
-function project(runs: RunView[], previewAvailable = false): ProjectView {
-  return { id: ID, title: '躲陨石', prompt: '躲陨石', createdAt: '2026-11-15T00:00:00Z', previewAvailable, runs };
+function project(runs: RunView[], previewAvailable = false, pipeline: ProjectView['pipeline'] = 'FULL'): ProjectView {
+  return { id: ID, title: '躲陨石', prompt: '躲陨石', createdAt: '2026-11-15T00:00:00Z', previewAvailable, pipeline, runs };
 }
 
 async function mountPage() {
@@ -177,6 +177,24 @@ describe('ProjectPage', () => {
     await flushPromises();
     expect(w.text()).toContain('截取不到');
     expect(w.find('[data-test="markup-layer"]').exists()).toBe(false);
+  });
+
+  it('tags a single-agent control-group project and says its playtest only records', async () => {
+    stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING', '躲陨石', { pipeline: 'SINGLE' })], false, 'SINGLE'))]]);
+    const w = await mountPage();
+    expect(w.find('[data-test="single-tag"]').text()).toBe('单 Agent 对照');
+
+    lastSource().push({ seq: 1, type: 'STEP_STARTED', payload: { type: 'PLAYTEST', trigger: 'NONE', round: 0 } });
+    lastSource().push({ seq: 2, type: 'PLAYTEST_RESULT', payload: { passed: false, checks: [{ name: 'restart', passed: false }] } });
+    lastSource().push({ seq: 3, type: 'STEP_FINISHED', payload: { status: 'DONE' } });
+    await flushPromises();
+    expect(w.find('[data-test="story-entry"]').text()).toContain('仅记录，不触发修复');
+  });
+
+  it('no control-group tag on a normal project', async () => {
+    stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED')], true))]]);
+    const w = await mountPage();
+    expect(w.find('[data-test="single-tag"]').exists()).toBe(false);
   });
 
   it('shows the sandboxed preview when available', async () => {

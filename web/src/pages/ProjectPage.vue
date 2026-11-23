@@ -279,7 +279,15 @@ onUnmounted(() => {
 
     <header class="game-head">
       <div class="title-block">
-        <h1>{{ name }}</h1>
+        <div class="title-line">
+          <h1>{{ name }}</h1>
+          <span
+            v-if="project.pipeline === 'SINGLE'"
+            class="single-tag"
+            data-test="single-tag"
+            title="对照组：一个 Agent 直接交付，没有审查和修复，试玩只记录结果"
+          >单 Agent 对照</span>
+        </div>
         <div class="meta">{{ meta }}</div>
       </div>
       <div class="actions">
@@ -403,6 +411,7 @@ onUnmounted(() => {
         :label="storyLabel(selected)"
         :restored-version="restoredVersion(selected)"
         :follow-up="runs.indexOf(selected) > 0"
+        :single="selected.pipeline === 'SINGLE'"
         :markup-image="selected.markup ? api.markupImageUrl(selected.id) : null"
         :preview-base="selected.id === previewRunId ? `/preview/${project.id}/` : null"
       >
@@ -426,6 +435,8 @@ onUnmounted(() => {
 .game-head { display: flex; align-items: center; gap: 24px; margin: 18px auto 0; max-width: 1100px; }
 .title-block { min-width: 0; margin-right: auto; }
 .game-head h1 { font-size: 28px; line-height: 1.25; margin: 0 0 4px; letter-spacing: -.3px; }
+.title-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.single-tag { flex: none; margin-bottom: 4px; padding: 3px 10px; border-radius: 999px; background: var(--surface); color: var(--text-2); font-size: 12.5px; line-height: 1.4; white-space: nowrap; }
 .meta { font-size: 13.5px; color: var(--muted); }
 .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .download { position: relative; }

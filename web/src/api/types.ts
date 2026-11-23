@@ -2,6 +2,8 @@
 
 export type RunStatus = 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED';
 export type StepType = 'CODE' | 'REVIEW' | 'FIX' | 'PLAYTEST' | 'COMMIT';
+/** FULL: review, fix and a gating playtest. SINGLE: single-agent control group (no review or fix; the playtest only records). */
+export type Pipeline = 'FULL' | 'SINGLE';
 
 export interface StepView {
   id: number;
@@ -30,6 +32,7 @@ export interface RunView {
   restoredFrom: number | null;
   /** Can be brought back in seconds: succeeded, archived, and not the version being played now. */
   restorable: boolean;
+  pipeline: Pipeline;
   /** Areas the player marked on a screenshot for this request (image at /api/runs/{id}/markup.png). */
   markup?: { canvas: { width: number; height: number }; boxes: { x: number; y: number; w: number; h: number }[] } | null;
 }
@@ -40,6 +43,8 @@ export interface ProjectView {
   prompt: string;
   createdAt: string;
   previewAvailable: boolean;
+  /** The first version's pipeline; later versions inherit it. */
+  pipeline: Pipeline;
   runs: RunView[];
 }
 
