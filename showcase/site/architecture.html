@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>它是怎么做到的 · PlayForge</title>
+  <meta name="repo-url" content="https://github.com/lpzams/playforge" />
+  <link rel="stylesheet" href="style.css?v=__BUILD__" />
+</head>
+<body class="arch-page">
+  <nav class="topbar">
+    <div class="topbar-inner">
+      <a id="back" class="icon-btn" href="./" aria-label="返回游戏页">
+        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </a>
+      <a class="wordmark" href="./">PlayForge</a>
+      <span class="spacer"></span>
+      <a class="text-link repo-link" href="#">GitHub</a>
+    </div>
+  </nav>
+
+  <main class="arch-layout">
+    <header class="arch-head">
+      <h1>它是怎么做到的</h1>
+      <p id="arch-sub" class="story-sub"></p>
+      <p id="arch-prompt" class="game-prompt"></p>
+    </header>
+
+    <section id="arch-baseline" class="arch-baseline" hidden></section>
+
+    <section class="arch-diagram">
+      <h2>架构</h2>
+      <p class="story-sub">悬停或点一下下面时间线里的某一步，图上会亮起这一步用到的部件。</p>
+      <figure id="figure" class="arch-figure"></figure>
+    </section>
+
+    <section class="arch-timeline">
+      <h2>这次生成的真实时间线</h2>
+      <p class="story-sub">每一行都来自这次运行记录下的事件，颜色是这一步所在的层。</p>
+      <div id="timeline"></div>
+    </section>
+  </main>
+
+  <script src="story-lines.js?v=__BUILD__"></script>
+  <script src="compare.js?v=__BUILD__"></script>
+  <script src="common.js?v=__BUILD__"></script>
+  <script src="architecture.js?v=__BUILD__"></script>
+</body>
+</html>
