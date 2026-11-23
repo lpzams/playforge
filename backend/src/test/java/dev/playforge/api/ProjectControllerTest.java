@@ -182,6 +182,51 @@ class ProjectControllerTest {
     }
 
     @Test
+    void singlePipelineProjectSkipsReviewAndFollowUpsInheritIt() throws Exception {
+        String body = mvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("prompt", "单 Agent 对照：躲陨石", "pipeline", "SINGLE"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        JsonNode created = json.readTree(body);
+        String projectId = created.get("projectId").asText();
+        long runId = created.get("runId").asLong();
+        await().atMost(Duration.ofSeconds(20))
+                .until(() -> getJson("/api/runs/" + runId).get("status").asText().equals("SUCCEEDED"));
+
+        JsonNode run = getJson("/api/runs/" + runId);
+        assertThat(run.get("pipeline").asText()).isEqualTo("SINGLE");
+        List<String> types = new java.util.ArrayList<>();
+        run.get("steps").forEach(s -> types.add(s.get("type").asText()));
+        assertThat(types).containsExactly("CODE", "PLAYTEST", "COMMIT");
+        assertThat(getJson("/api/projects/" + projectId).get("pipeline").asText()).isEqualTo("SINGLE");
+
+        String follow = mvc.perform(post("/api/projects/" + projectId + "/runs").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("instruction", "陨石再多一点"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long second = json.readTree(follow).get("runId").asLong();
+        assertThat(getJson("/api/runs/" + second).get("pipeline").asText()).isEqualTo("SINGLE");
+        await().atMost(Duration.ofSeconds(20))
+                .until(() -> getJson("/api/runs/" + second).get("status").asText().equals("SUCCEEDED"));
+    }
+
+    @Test
+    void pipelineDefaultsToFull() throws Exception {
+        JsonNode created = createProject("默认完整流程");
+        long runId = created.get("runId").asLong();
+        assertThat(getJson("/api/projects/" + created.get("projectId").asText()).get("pipeline").asText()).isEqualTo("FULL");
+        assertThat(getJson("/api/runs/" + runId).get("pipeline").asText()).isEqualTo("FULL");
+        await().atMost(Duration.ofSeconds(20))
+                .until(() -> getJson("/api/runs/" + runId).get("status").asText().equals("SUCCEEDED"));
+    }
+
+    @Test
+    void unknownPipelineIs400() throws Exception {
+        mvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"prompt\":\"x\",\"pipeline\":\"SOLO\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+    }
+
+    @Test
     void unknownProjectIs404() throws Exception {
         mvc.perform(get("/api/projects/doesnotexist")).andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error").exists());

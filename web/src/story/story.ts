@@ -53,7 +53,9 @@ const FAIL_TEXT: Record<string, string> = {
   restart: '重新开始后，游戏没有回到初始状态', not_blank: '游戏画面是一片空白', load: '游戏页面打不开',
   no_errors: '运行时有报错', probe: '游戏没有接入测试探针', build: '代码构建失败',
 };
-const SCORE_NAMES: Record<string, string> = { fit: '契合度', difficulty: '难度', visuals: '画面', feedback: '反馈感' };
+/** A single-agent run's playtest: same checks, but nothing acts on them. */
+export const REPORT_ONLY = '仅记录，不触发修复';
+const SCORE_NAMES: Record<string, string> ={ fit: '契合度', difficulty: '难度', visuals: '画面', feedback: '反馈感' };
 
 export const duration = (ms: number) =>
   ms < 1000 ? '不到 1 秒' : ms < 60_000 ? `${Math.round(ms / 1000)} 秒` : `${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`;
@@ -117,9 +119,11 @@ const arr =<T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param previewBase where the latest build is served ("/preview/<id>/"), for the AI player's screenshots;
  *                    null for older versions, whose screenshots were replaced by the latest build's
  * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
+ * @param opts.single a single-agent (control group) run: no review or fix, the playtest only records. The
+ *                    PLAYTEST_RESULT event's reportOnly flag says the same for replays without the run.
  */
 export function buildStory(
-  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null },
+  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean },
 ): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
@@ -199,6 +203,8 @@ export function buildStory(
         say(`在浏览器里试玩了一遍，${checks.length} 项硬性检查全部通过。`);
         entry.checks = checks.map((c) => checkName(c.name)).join(' · ');
       }
+      // In the header, beside the duration, so the failure line keeps leading into its list.
+      if (opts.single || result?.reportOnly === true) entry.time = [entry.time, REPORT_ONLY].filter(Boolean).join(' · ');
       entry.ai = aiBlock(result?.aiPlay as Record<string, unknown> | undefined, i === lastPlaytest ? opts.previewBase : null);
       if (entry.ai?.bad) entry.bad = true;
     } else if (seg.type === 'COMMIT') {

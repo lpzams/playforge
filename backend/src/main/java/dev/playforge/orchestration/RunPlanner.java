@@ -2,6 +2,7 @@ package dev.playforge.orchestration;
 
 import dev.playforge.orchestration.PlanDecision.Execute;
 import dev.playforge.orchestration.PlanDecision.Finish;
+import dev.playforge.run.Pipeline;
 import dev.playforge.run.RunStatus;
 import dev.playforge.run.Step;
 import dev.playforge.run.StepStatus;
@@ -25,6 +26,14 @@ public final class RunPlanner {
     }
 
     public PlanDecision next(List<Step> history) {
+        return next(history, Pipeline.FULL);
+    }
+
+    /**
+     * @param pipeline SINGLE (control group): CODE, then PLAYTEST, then COMMIT whatever the playtest found; no REVIEW,
+     *                 no FIX. Null means FULL.
+     */
+    public PlanDecision next(List<Step> history, Pipeline pipeline) {
         if (history.isEmpty()) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
 
         Step last = history.getLast();
@@ -36,6 +45,14 @@ public final class RunPlanner {
         }
 
         int round = last.getRound();
+        if (pipeline == Pipeline.SINGLE) {
+            return switch (last.getType()) {
+                case CODE -> exec(StepType.PLAYTEST, round);
+                case PLAYTEST -> exec(StepType.COMMIT, round); // report only: its ok is recorded, never acted on
+                case COMMIT -> new Finish(RunStatus.SUCCEEDED, "committed");
+                case REVIEW, FIX -> new Finish(RunStatus.FAILED, last.getType() + " step in a SINGLE run");
+            };
+        }
         return switch (last.getType()) {
             case CODE -> exec(StepType.REVIEW, round);
             case FIX -> last.getTrigger() == StepTrigger.PLAYTEST

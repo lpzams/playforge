@@ -2,6 +2,7 @@ package dev.playforge.orchestration;
 
 import dev.playforge.orchestration.PlanDecision.Execute;
 import dev.playforge.orchestration.PlanDecision.Finish;
+import dev.playforge.run.Pipeline;
 import dev.playforge.run.RunStatus;
 import dev.playforge.run.Step;
 import dev.playforge.run.StepStatus;
@@ -133,5 +134,57 @@ class RunPlannerTest {
         PlanDecision d = planner.next(h);
         assertThat(d).isInstanceOf(Finish.class);
         assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
+    }
+
+    // --- SINGLE (control group): CODE -> PLAYTEST (report only) -> COMMIT, no REVIEW, no FIX ---
+
+    @Test
+    void singleStartsWithCode() {
+        assertThat(planner.next(List.of(), Pipeline.SINGLE)).isEqualTo(new Execute(StepType.CODE, 0, NONE, false));
+    }
+
+    @Test
+    void singleCodeDoneThenPlaytestSkippingReview() {
+        assertThat(planner.next(new H().code().steps, Pipeline.SINGLE)).isEqualTo(new Execute(StepType.PLAYTEST, 0, NONE, false));
+    }
+
+    @Test
+    void singlePassingPlaytestThenCommit() {
+        assertThat(planner.next(new H().code().playtest(true).steps, Pipeline.SINGLE))
+                .isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void singleFailingPlaytestStillCommitsWithoutFix() {
+        assertThat(planner.next(new H().code().playtest(false).steps, Pipeline.SINGLE))
+                .isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void singleCommitDoneSucceeds() {
+        List<Step> h = new H().code().playtest(false).add(StepType.COMMIT, NONE, DONE, null).steps;
+        PlanDecision d = planner.next(h, Pipeline.SINGLE);
+        assertThat(d).isInstanceOf(Finish.class);
+        assertThat(((Finish) d).status()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
+    @Test
+    void singleFailedCodeFailsRun() {
+        PlanDecision d = planner.next(new H().add(StepType.CODE, NONE, FAILED, null).steps, Pipeline.SINGLE);
+        assertThat(d).isInstanceOf(Finish.class);
+        assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
+    }
+
+    @Test
+    void singleRunningPlaytestIsResumed() {
+        List<Step> h = new H().code().add(StepType.PLAYTEST, NONE, RUNNING, null).steps;
+        assertThat(planner.next(h, Pipeline.SINGLE)).isEqualTo(new Execute(StepType.PLAYTEST, 0, NONE, true));
+    }
+
+    @Test
+    void fullIsTheDefaultPipeline() {
+        List<Step> h = new H().code().review(true).playtest(false).steps;
+        assertThat(planner.next(h, Pipeline.FULL)).isEqualTo(planner.next(h));
+        assertThat(planner.next(h, null)).isEqualTo(planner.next(h));
     }
 }

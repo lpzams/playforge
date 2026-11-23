@@ -6,7 +6,7 @@ import { globalPlugins, json, runView, stubApi, testRouter } from '../test-utils
 
 function project(id: string, title: string, createdAt: string, status: string, previewAvailable = false): ProjectView {
   return {
-    id, title, prompt: title, createdAt, previewAvailable,
+    id, title, prompt: title, createdAt, previewAvailable, pipeline: 'FULL',
     runs: [runView({ id: 1, projectId: id, instruction: title, status: status as never, createdAt })],
   };
 }
@@ -35,6 +35,18 @@ describe('HomePage', () => {
     expect(cards[0].text()).toContain('生成中');
     expect(cards[1].text()).toContain('旧游戏');
     expect(cards[1].text()).toContain('可以玩');
+  });
+
+  it('tags single-agent control-group projects', async () => {
+    stubApi([['GET', /^\/api\/projects$/, () => json([
+      { ...project('aaaaaaaaaaaa', '对照', '2026-11-10T00:00:00Z', 'SUCCEEDED', true), pipeline: 'SINGLE' },
+      project('bbbbbbbbbbbb', '平台', '2026-11-14T00:00:00Z', 'SUCCEEDED', true),
+    ])]]);
+    const { w } = await mountPage();
+
+    const cards = w.findAll('[data-test="project-card"]');
+    expect(cards[0].find('[data-test="single-tag"]').exists()).toBe(false);
+    expect(cards[1].find('[data-test="single-tag"]').text()).toBe('单 Agent 对照');
   });
 
   it('search filters the game list by title or prompt', async () => {

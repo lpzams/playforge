@@ -12,9 +12,12 @@ const props = defineProps<{
   markupImage?: string | null;
   /** For a RESTORE run: the number of the version it brought back (the label already says it all). */
   restoredVersion?: number | null;
+  /** A single-agent (control group) run: its playtest only records. */
+  single?: boolean;
 }>();
 
-const story = computed(() => buildStory(props.events, { previewBase: props.previewBase, followUp: props.followUp, restoredVersion: props.restoredVersion }));
+const story = computed(() => buildStory(props.events,
+  { previewBase: props.previewBase, followUp: props.followUp, restoredVersion: props.restoredVersion, single: props.single }));
 
 // Time and tokens: the clock ticks while the version is still being made.
 const now = ref(Date.now());

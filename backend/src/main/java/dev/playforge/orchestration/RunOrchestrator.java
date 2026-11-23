@@ -28,6 +28,7 @@ import dev.playforge.review.ReviewReport;
 import dev.playforge.process.ExecResult;
 import dev.playforge.run.Markup;
 import dev.playforge.run.MarkupImages;
+import dev.playforge.run.Pipeline;
 import dev.playforge.run.PreviewArchive;
 import dev.playforge.run.Run;
 import dev.playforge.run.RunStatus;
@@ -243,7 +244,7 @@ public class RunOrchestrator {
         long runId = ctx.run().getId();
         while (true) {
             List<Step> history = store.listSteps(runId);
-            PlanDecision decision = planner.next(history);
+            PlanDecision decision = planner.next(history, ctx.run().getPipeline());
             if (decision instanceof Finish f) {
                 String commit = f.status() == RunStatus.SUCCEEDED ? ctx.git().head().orElse(null) : null;
                 if (f.status() == RunStatus.SUCCEEDED) archivePreview(ctx);
@@ -374,9 +375,12 @@ public class RunOrchestrator {
      * Hard checks, then (when they pass) an AI playthrough, then (when the game passes) the fun judge.
      * Gate: hard checks AND AI-play assertions; an inconclusive playthrough never fails a game, and once the
      * playtest fix budget is spent the objective hard checks arbitrate alone. The fun score is report only.
+     * In a SINGLE run the whole step is report only: the same checks run and the step records the real verdict,
+     * but the planner ignores it, and the build is exported (and judged) whatever it is.
      */
     private void playtest(Ctx ctx, Step step, List<Step> history) throws EngineException {
         long runId = ctx.run().getId();
+        boolean reportOnly = ctx.run().getPipeline() == Pipeline.SINGLE;
         boolean ai = props.aiPlayEnabled() && playtester.supportsAiPlay();
         Map<String, Object> aiPlay = new LinkedHashMap<>();
         String script = null;
@@ -401,7 +405,8 @@ public class RunOrchestrator {
                 played = new AiPlayResult(false, e.getMessage(), List.of(), List.of(), List.of(), 0);
             }
             int fixes = (int) history.stream().filter(h -> h.getType() == StepType.FIX && h.getTrigger() == StepTrigger.PLAYTEST).count();
-            waived = !played.inconclusive() && !played.allPassed() && fixes >= props.orchestration().maxPlaytestFixes();
+            // Waiving is the gate giving up after its fixes; a report-only playtest has no gate, so nothing is waived.
+            waived = !reportOnly && !played.inconclusive() && !played.allPassed() && fixes >= props.orchestration().maxPlaytestFixes();
             aiPlay.putAll(describe(played, waived));
         } else if (ai && script != null) {
             aiPlay.put("skipped", "hard checks failed");
@@ -415,9 +420,11 @@ public class RunOrchestrator {
         if (ai) details.put("aiPlay", aiPlay);
         Map<String, Object> payload = mapOf("passed", passed, "failures", failures, "checks", hard.details().getOrDefault("checks", List.of()));
         if (ai) payload.put("aiPlay", withoutLongScript(aiPlay));
+        if (reportOnly) payload.put("reportOnly", true);
         events.publish(runId, RunEventType.PLAYTEST_RESULT, SYSTEM, redactor.redact(payload)); // carries AI-written text
 
-        if (passed) {
+        // Report only: the build is delivered whatever the checks found, so it is published and judged like one that passed.
+        if (passed || reportOnly) {
             exportPreview(ctx); // before the judge: what gets published is exactly the build that passed
             if (played != null && !played.shots().isEmpty() && props.judgeEnabled()) {
                 FunScore fun = judge(ctx, played);

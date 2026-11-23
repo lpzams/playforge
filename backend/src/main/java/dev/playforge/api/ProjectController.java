@@ -11,6 +11,7 @@ import dev.playforge.orchestration.RunExecutor;
 import dev.playforge.orchestration.RunRestorer;
 import dev.playforge.run.Markup;
 import dev.playforge.run.MarkupImages;
+import dev.playforge.run.Pipeline;
 import dev.playforge.run.Project;
 import dev.playforge.run.ProjectLocks;
 import dev.playforge.run.Run;
@@ -59,7 +60,7 @@ public class ProjectController {
     @ResponseStatus(HttpStatus.CREATED)
     public CreatedResponse create(@Valid @RequestBody CreateProjectRequest req) {
         Project p = store.createProject(title(req.prompt()), req.prompt());
-        Run run = store.createRun(p.getId(), req.prompt());
+        Run run = store.createRun(p.getId(), req.prompt(), null, req.pipeline());
         executor.submit(run.getId());
         return new CreatedResponse(p.getId(), run.getId());
     }
@@ -78,7 +79,9 @@ public class ProjectController {
                 throw new BadRequestException(e.getMessage());
             }
         }
-        return new CreatedResponse(projectId, startRun(projectId, req.instruction(), markup, image, null));
+        // A follow-up keeps the project's pipeline: a control-group project stays one.
+        return new CreatedResponse(projectId,
+                startRun(projectId, req.instruction(), markup, image, null, pipeline(store.listRuns(projectId))));
     }
 
     /**
@@ -95,14 +98,16 @@ public class ProjectController {
         }
         byte[] png = source.getMarkup() == null ? null : images.load(runId).orElse(null);
         return new CreatedResponse(projectId,
-                startRun(projectId, source.getInstruction(), Markup.fromJson(source.getMarkup()), png, runId));
+                startRun(projectId, source.getInstruction(), Markup.fromJson(source.getMarkup()), png, runId,
+                        Pipeline.orDefault(source.getPipeline())));
     }
 
     /**
      * Creates a queued GENERATE run (with its marked screenshot, if any) and submits it.
      * @param retryOf when retrying: the run being retried, checked under the lock to be FAILED or CANCELLED
      */
-    private long startRun(String projectId, String instruction, Markup markup, byte[] png, Long retryOf) {
+    private long startRun(String projectId, String instruction, Markup markup, byte[] png, Long retryOf,
+                          Pipeline pipeline) {
         // Same lock as restoring a version: the busy check and the new run must not interleave with a restore.
         Run run = locks.withLock(projectId, () -> {
             if (retryOf != null) {
@@ -112,7 +117,7 @@ public class ProjectController {
             boolean busy = store.listRuns(projectId).stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
             if (busy) throw new ConflictException(BUSY);
-            return store.createRun(projectId, instruction, markup);
+            return store.createRun(projectId, instruction, markup, pipeline);
         });
         if (png != null) {
             try {
@@ -154,7 +159,12 @@ public class ProjectController {
                 .map(r -> RunView.of(r, store.listSteps(r.getId()), restorer.restorable(r, live)))
                 .toList();
         boolean preview = Files.isRegularFile(props.previewDir().resolve(p.getId()).resolve("index.html"));
-        return new ProjectView(p.getId(), p.getTitle(), p.getPrompt(), p.getCreatedAt(), preview, runs);
+        return new ProjectView(p.getId(), p.getTitle(), p.getPrompt(), p.getCreatedAt(), preview, pipeline(all), runs);
+    }
+
+    /** A project's pipeline is its first run's (created with the project); runs are listed oldest first. */
+    private static Pipeline pipeline(List<Run> runs) {
+        return runs.isEmpty() ? Pipeline.FULL : Pipeline.orDefault(runs.getFirst().getPipeline());
     }
 
     private static String title(String prompt) {

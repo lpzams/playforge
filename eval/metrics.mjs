@@ -131,12 +131,28 @@ export function aggregate(summaries) {
 
 const minSec = (s) => (s >= 60 ? `${Math.floor(s / 60)} 分 ${Math.round(s % 60)} 秒` : `${Math.round(s)} 秒`);
 
-export function renderMarkdown(a, { date, label }, summaries = []) {
+/** `--pipeline` of run.mjs: 'single' → 'SINGLE' (control group); absent or 'full' → null (the API default). */
+export function pipelineArg(value) {
+  if (value === undefined) return null;
+  const v = typeof value === 'string' ? value.toLowerCase() : '';
+  if (v === 'full') return null;
+  if (v === 'single') return 'SINGLE';
+  throw new Error(`--pipeline 只能是 single 或 full（收到 ${value}）`);
+}
+
+/** Body of POST /api/projects; the pipeline only when it is not the default. */
+export function createProjectBody(prompt, pipeline) {
+  return pipeline ? { prompt, pipeline } : { prompt };
+}
+
+export function renderMarkdown(a, { date, label, pipeline }, summaries = []) {
   const rows = (obj, name) => Object.entries(obj)
     .map(([k, v]) => `| ${name(k)} | ${v.succeeded}/${v.total} | ${pct(v.total ? v.succeeded / v.total : 0)} |`).join('\n');
+  const single = pipeline === 'SINGLE';
   const lines = [
-    `# PlayForge 评测报告（${date}${label ? '，' + label : ''}）`,
+    `# PlayForge 评测报告（${date}${label ? '，' + label : ''}${single ? '，单 Agent 对照' : ''}）`,
     '',
+    single ? '> 单 Agent 对照组：没有审查和修复，试玩只记录不卡门，所以"成功"只表示交付了；游戏质量看试玩结果和评委分。\n' : '',
     `- **成功率**：${a.succeeded}/${a.total}（${pct(a.successRate)}）`,
     `- **一次通过率**（审查和试玩都没有要求修改）：${pct(a.firstTryRate)}`,
     `- **用时**：中位数 ${minSec(a.medianSeconds)}，平均 ${minSec(a.meanSeconds)}`,

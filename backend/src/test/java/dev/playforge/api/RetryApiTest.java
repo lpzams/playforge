@@ -123,6 +123,21 @@ class RetryApiTest {
     }
 
     @Test
+    void retryKeepsTheSinglePipeline() throws Exception {
+        String body = mvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("prompt", "对照组", "pipeline", "SINGLE"))))
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        awaitFinished(json.readTree(body).get("runId").asLong());
+        String projectId = json.readTree(body).get("projectId").asText();
+        long failed = store.createRun(projectId, "再试一次", null, dev.playforge.run.Pipeline.SINGLE).getId();
+        store.finishRun(failed, RunStatus.FAILED, "boom", null);
+
+        long run = retried(projectId, failed);
+        assertThat(getJson("/api/runs/" + run).get("pipeline").asText()).isEqualTo("SINGLE");
+        awaitFinished(run);
+    }
+
+    @Test
     void retryingASucceededRunIs409() throws Exception {
         String projectId = finishedProject("贪吃蛇");
         long first = getJson("/api/projects/" + projectId).get("runs").get(0).get("id").asLong();

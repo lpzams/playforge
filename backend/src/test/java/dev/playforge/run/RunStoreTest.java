@@ -24,6 +24,24 @@ class RunStoreTest {
         assertThat(p.getId()).matches("[a-z0-9]{12}");
         Run run = store.createRun(p.getId(), "躲陨石");
         assertThat(store.getRun(run.getId()).getStatus()).isEqualTo(RunStatus.QUEUED);
+        assertThat(store.getRun(run.getId()).getPipeline()).isEqualTo(Pipeline.FULL);
+    }
+
+    @Test
+    void pipelineIsStored() {
+        Run run = store.createRun(store.createProject("t", "p").getId(), "p", null, Pipeline.SINGLE);
+        assertThat(store.getRun(run.getId()).getPipeline()).isEqualTo(Pipeline.SINGLE);
+    }
+
+    /** V4 migration: rows written without the column get the FULL default. */
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    @Test
+    void pipelineColumnDefaultsToFull() {
+        String pid = store.createProject("t", "p").getId();
+        jdbc.update("INSERT INTO runs (project_id, instruction, status, created_at) VALUES (?, 'old', 'SUCCEEDED', CURRENT_TIMESTAMP)", pid);
+        Run old = store.listRuns(pid).getFirst();
+        assertThat(old.getPipeline()).isEqualTo(Pipeline.FULL);
     }
 
     @Test

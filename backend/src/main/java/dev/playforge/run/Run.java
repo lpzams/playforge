@@ -27,4 +27,6 @@ public class Run {
     private RunKind kind;
     /** RESTORE: the run whose version was put back. */
     private Long restoredFrom;
+    /** FULL for rows written before P10 (column default). */
+    private Pipeline pipeline;
 }

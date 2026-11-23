@@ -3,13 +3,14 @@
 //   node eval/run.mjs --label baseline                 # all prompts, 2 at a time
 //   node eval/run.mjs --label quick --only snake-1,jump-1
 //   node eval/run.mjs --label baseline --report-only   # recompute the report from saved results
+//   node eval/run.mjs --label solo --pipeline single   # single-agent control group (no review, no fix)
 //
 // Resumable: each prompt's result is saved under eval/results/<label>/<id>.json as soon as it is known; a rerun
 // skips finished prompts and keeps waiting on runs that were still going.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { summarizeRun, aggregate, renderMarkdown, outage, finishedNow } from './metrics.mjs';
+import { summarizeRun, aggregate, renderMarkdown, outage, finishedNow, pipelineArg, createProjectBody } from './metrics.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) =>
@@ -17,6 +18,7 @@ const args = Object.fromEntries(process.argv.slice(2).map((a, i, all) =>
 const base = String(args.base ?? 'http://localhost:8090').replace(/\/$/, '');
 const label = String(args.label ?? 'run');
 const concurrency = Number(args.concurrency ?? 2);
+const pipeline = pipelineArg(args.pipeline); // null: the platform's default (FULL)
 const outDir = path.join(here, 'results', label);
 const TERMINAL = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED']);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -70,7 +72,7 @@ async function evaluate(p) {
   let saved = load(p.id);
   if (saved?.run && TERMINAL.has(saved.run.status)) return log(p.id, `已完成（${saved.run.status}），跳过`);
   if (!saved?.runId) {
-    const created = await api('POST', '/api/projects', { prompt: p.prompt });
+    const created = await api('POST', '/api/projects', createProjectBody(p.prompt, pipeline));
     saved = { meta: p, projectId: created.projectId, runId: created.runId, startedAt: new Date().toISOString() };
     save(p.id, saved);
     log(p.id, `开始：项目 ${created.projectId}，第 ${created.runId} 次运行`);
@@ -98,12 +100,15 @@ function log(id, msg) {
 }
 
 function report() {
-  const summaries = prompts.map((p) => load(p.id)).filter((d) => d?.run && TERMINAL.has(d.run.status))
-    .map((d) => summarizeRun(d.meta, d.run, d.events ?? []));
+  const finished = prompts.map((p) => load(p.id)).filter((d) => d?.run && TERMINAL.has(d.run.status));
+  const summaries = finished.map((d) => summarizeRun(d.meta, d.run, d.events ?? []));
   const agg = aggregate(summaries);
   const date = new Date().toISOString().slice(0, 10);
-  fs.writeFileSync(path.join(outDir, 'summary.json'), JSON.stringify({ date, label, aggregate: agg, runs: summaries }, null, 2));
-  fs.writeFileSync(path.join(outDir, 'report.md'), renderMarkdown(agg, { date, label }, summaries));
+  // --report-only without --pipeline: the saved runs say which pipeline they ran.
+  const kind = pipeline ?? (finished.some((d) => d.run.pipeline === 'SINGLE') ? 'SINGLE' : null);
+  fs.writeFileSync(path.join(outDir, 'summary.json'),
+    JSON.stringify({ date, label, pipeline: kind ?? 'FULL', aggregate: agg, runs: summaries }, null, 2));
+  fs.writeFileSync(path.join(outDir, 'report.md'), renderMarkdown(agg, { date, label, pipeline: kind }, summaries));
   console.log(`\n${summaries.length}/${prompts.length} 条有结果，成功率 ${Math.round(agg.successRate * 100)}%。报告：${path.join(outDir, 'report.md')}`);
 }
 
