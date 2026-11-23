@@ -112,9 +112,12 @@ public class SetupChecker {
     public synchronized SetupReport report(boolean fresh) {
         long now = clock.getAsLong();
         if (!fresh && cached != null && now - cachedAt < CACHE_FOR.toNanos()) return cached;
-        cached = check();
+        SetupReport report = check();
+        // Only a passing report is cached: a failure (e.g. Docker busy right after startup) must not linger for 30 s,
+        // and once the user fixes something the next look shows it.
+        cached = report.ready() ? report : null;
         cachedAt = clock.getAsLong();
-        return cached;
+        return report;
     }
 
     /** Runs every applicable check now (uncached). */

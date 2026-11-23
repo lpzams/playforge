@@ -349,7 +349,24 @@ class SetupCheckerTest {
 
         assertThat(fresh.ready()).isFalse();
         assertThat(countVersionCalls()).isEqualTo(2);
-        assertThat(checker.report(false)).isSameAs(fresh).isNotSameAs(first);
+        docker.image = true;
+        SetupReport ok = checker.report(true);
+        assertThat(checker.report(false)).isSameAs(ok).isNotSameAs(first);
+    }
+
+    @Test
+    void aFailingReportIsNotCached() {
+        // Right after startup Docker is busy creating the gateway and the pool, so a check can time out once.
+        // Caching that failure would show "还有 N 项没准备好" on the home page for 30 s although all is fine.
+        long[] now = {0};
+        SetupChecker checker = real();
+        checker.clock = () -> now[0];
+        docker.version = null;
+
+        assertThat(checker.report(false).ready()).isFalse();
+        docker.version = "29.1.3";
+        assertThat(checker.report(false).ready()).isTrue();
+        assertThat(countVersionCalls()).isEqualTo(2);
     }
 
     @Test
