@@ -136,7 +136,7 @@ class RunPlannerTest {
         assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
     }
 
-    // --- SINGLE (control group): CODE -> PLAYTEST (report only) -> COMMIT, no REVIEW, no FIX ---
+    // --- SINGLE (control group): CODE -> PLAYTEST (report only) -> REVIEW (audit, report only) -> COMMIT, no FIX ---
 
     @Test
     void singleStartsWithCode() {
@@ -144,25 +144,58 @@ class RunPlannerTest {
     }
 
     @Test
-    void singleCodeDoneThenPlaytestSkippingReview() {
+    void singleCodeDoneThenPlaytestBeforeAnyReview() {
         assertThat(planner.next(new H().code().steps, Pipeline.SINGLE)).isEqualTo(new Execute(StepType.PLAYTEST, 0, NONE, false));
     }
 
     @Test
-    void singlePassingPlaytestThenCommit() {
+    void singlePassingPlaytestThenAuditReview() {
         assertThat(planner.next(new H().code().playtest(true).steps, Pipeline.SINGLE))
+                .isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+    }
+
+    @Test
+    void singleFailingPlaytestStillGoesToAuditWithoutFix() {
+        assertThat(planner.next(new H().code().playtest(false).steps, Pipeline.SINGLE))
+                .isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+    }
+
+    @Test
+    void singleCleanAuditThenCommit() {
+        assertThat(planner.next(new H().code().playtest(true).review(true).steps, Pipeline.SINGLE))
                 .isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
     }
 
     @Test
-    void singleFailingPlaytestStillCommitsWithoutFix() {
-        assertThat(planner.next(new H().code().playtest(false).steps, Pipeline.SINGLE))
+    void singleBlockingAuditStillCommitsWithoutFix() {
+        assertThat(planner.next(new H().code().playtest(false).review(false).steps, Pipeline.SINGLE))
                 .isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void singleFailedAuditIsRecordedAndStillCommits() {
+        List<Step> h = new H().code().playtest(true).add(StepType.REVIEW, NONE, FAILED, null).steps;
+        assertThat(planner.next(h, Pipeline.SINGLE)).isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void singleRunningAuditIsResumed() {
+        List<Step> h = new H().code().playtest(true).add(StepType.REVIEW, NONE, RUNNING, null).steps;
+        assertThat(planner.next(h, Pipeline.SINGLE)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, true));
     }
 
     @Test
     void singleCommitDoneSucceeds() {
-        List<Step> h = new H().code().playtest(false).add(StepType.COMMIT, NONE, DONE, null).steps;
+        List<Step> h = new H().code().playtest(false).review(false).add(StepType.COMMIT, NONE, DONE, null).steps;
+        PlanDecision d = planner.next(h, Pipeline.SINGLE);
+        assertThat(d).isInstanceOf(Finish.class);
+        assertThat(((Finish) d).status()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
+    @Test
+    void singleCommitAfterAFailedAuditSucceeds() {
+        List<Step> h = new H().code().playtest(true).add(StepType.REVIEW, NONE, FAILED, null)
+                .add(StepType.COMMIT, NONE, DONE, null).steps;
         PlanDecision d = planner.next(h, Pipeline.SINGLE);
         assertThat(d).isInstanceOf(Finish.class);
         assertThat(((Finish) d).status()).isEqualTo(RunStatus.SUCCEEDED);
@@ -171,6 +204,22 @@ class RunPlannerTest {
     @Test
     void singleFailedCodeFailsRun() {
         PlanDecision d = planner.next(new H().add(StepType.CODE, NONE, FAILED, null).steps, Pipeline.SINGLE);
+        assertThat(d).isInstanceOf(Finish.class);
+        assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
+    }
+
+    @Test
+    void singleFailedPlaytestOrCommitFailsRun() {
+        PlanDecision p = planner.next(new H().code().add(StepType.PLAYTEST, NONE, FAILED, null).steps, Pipeline.SINGLE);
+        assertThat(((Finish) p).status()).isEqualTo(RunStatus.FAILED);
+        PlanDecision c = planner.next(new H().code().playtest(true).review(true)
+                .add(StepType.COMMIT, NONE, FAILED, null).steps, Pipeline.SINGLE);
+        assertThat(((Finish) c).status()).isEqualTo(RunStatus.FAILED);
+    }
+
+    @Test
+    void singleFixStepFailsRun() {
+        PlanDecision d = planner.next(new H().code().fix(REVIEW).steps, Pipeline.SINGLE);
         assertThat(d).isInstanceOf(Finish.class);
         assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
     }

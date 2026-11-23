@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RunEvent } from '../api/types';
-import { adviceFor, buildStory, checkName, costLine, duration, failText, failureKind, formatTokens, runCost, scoreLine } from './story';
+import { AUDIT_ACTOR, adviceFor, buildStory, checkName, costLine, duration, failText, failureKind, formatTokens, runCost, scoreLine } from './story';
 
 let seq = 0;
 const t0 = Date.parse('2026-11-16T09:00:00Z');
@@ -29,6 +29,77 @@ describe('story', () => {
     expect(s.entries[2].lines[0]).toBe('提交 abc1234，游戏上线。');
     // The flag on the event alone is enough (replays without the run at hand).
     expect(buildStory(events, { previewBase: null }).entries[1].time).toContain('仅记录，不触发修复');
+  });
+
+  it("a single-agent run's review is an audit: listed like a review, never leading to a fix", () => {
+    const events = [
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 1),
+      ev('STEP_FINISHED', { status: 'DONE' }, 20),
+      step('PLAYTEST', 20),
+      ev('PLAYTEST_RESULT', { passed: true, reportOnly: true, checks: [{ name: 'load', passed: true }] }, 30),
+      ev('STEP_FINISHED', { status: 'DONE' }, 31),
+      step('REVIEW', 31),
+      ev('REVIEW_RESULT', { audit: true, parsed: true, blockers: 1, issues: [
+        { severity: 'BLOCKER', file: 'src/main.js', line: 7, message: '重开后分数没清零' },
+        { severity: 'SUGGESTION', file: null, line: null, message: '加点音效' },
+      ] }, 51),
+      ev('STEP_FINISHED', { status: 'DONE' }, 51),
+      step('COMMIT', 51),
+      ev('STEP_FINISHED', { status: 'DONE' }, 52),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc1234def' }, 52),
+    ];
+    const s = buildStory(events, { previewBase: null, single: true });
+    expect(s.entries.map((e) => e.actor)).toEqual(['Claude', '自动试玩', AUDIT_ACTOR, 'Git']);
+    expect(AUDIT_ACTOR).toBe('Codex 审计（仅记录，不修复）');
+    expect(s.entries[2].time).toBe('20 秒');
+    expect(s.entries[2].lines).toEqual(['指出 1 个必须修改的问题，没有修复：']);
+    expect(s.entries[2].quotes).toEqual([{ loc: 'src/main.js:7', text: '重开后分数没清零' }, { loc: null, text: '加点音效' }]);
+    expect(s.entries[3].lines[0]).toBe('提交 abc1234，游戏上线。');
+    // The flag on the event alone is enough.
+    expect(buildStory(events, { previewBase: null }).entries[2].actor).toBe(AUDIT_ACTOR);
+  });
+
+  it('a clean, a running and a failed audit', () => {
+    const clean = buildStory([step('REVIEW', 0), ev('REVIEW_RESULT', { audit: true, issues: [] }, 9), ev('STEP_FINISHED', { status: 'DONE' }, 9)],
+      { previewBase: null, single: true });
+    expect(clean.entries[0].lines).toEqual(['审计没有发现问题。']);
+    const running = buildStory([step('REVIEW', 0)], { previewBase: null, single: true });
+    expect(running.entries[0]).toMatchObject({ actor: AUDIT_ACTOR, running: true, lines: ['正在审计代码…'] });
+    const failed = buildStory([step('REVIEW', 0), ev('STEP_FINISHED', { status: 'FAILED', error: 'codex down' }, 3), step('COMMIT', 3)],
+      { previewBase: null, single: true });
+    expect(failed.entries[0]).toMatchObject({ actor: AUDIT_ACTOR, bad: true });
+    expect(failed.entries[0].lines[0]).toBe('审计没有完成（不影响交付）：codex down');
+  });
+
+  it('an audit done after the run finished is its own entry after the commit', () => {
+    const events = [
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 1),
+      ev('STEP_FINISHED', { status: 'DONE' }, 20),
+      step('PLAYTEST', 20),
+      ev('PLAYTEST_RESULT', { passed: true, reportOnly: true, checks: [{ name: 'load', passed: true }] }, 30),
+      ev('STEP_FINISHED', { status: 'DONE' }, 31),
+      step('COMMIT', 31),
+      ev('STEP_FINISHED', { status: 'DONE' }, 32),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc1234def' }, 32),
+      ev('REVIEW_RESULT', { audit: true, parsed: true, blockers: 1, issues: [{ severity: 'BLOCKER', file: 'a.js', line: null, message: '没有接入探针' }] }, 9000),
+      ev('LOG', { message: '审计审查：发现 1 个必须修改的问题，共 1 条意见（仅记录，不修复）' }, 9000),
+    ];
+    const s = buildStory(events, { previewBase: null, single: true });
+    expect(s.entries.map((e) => e.actor)).toEqual(['Claude', '自动试玩', 'Git', AUDIT_ACTOR]);
+    expect(s.entries[2].time).toBe('1 秒'); // the commit is not stretched to the audit
+    expect(s.entries[3]).toMatchObject({ running: false, time: '事后补做', lines: ['指出 1 个必须修改的问题，没有修复：'] });
+    expect(s.entries[3].quotes).toEqual([{ loc: 'a.js', text: '没有接入探针' }]);
+    expect(s.finished).toBe('SUCCEEDED');
+    expect(runCost(events).ms).toBe(31_000); // nor does it add to the run's time
+  });
+
+  it('an audit after the run that failed is told as such; without one nothing is added', () => {
+    const base = [step('COMMIT', 0), ev('STEP_FINISHED', { status: 'DONE' }, 1), ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 1)];
+    expect(buildStory(base, { previewBase: null, single: true }).entries).toHaveLength(1);
+    const s = buildStory([...base, ev('LOG', { message: '审计审查失败：codex down' }, 50)], { previewBase: null, single: true });
+    expect(s.entries[1]).toMatchObject({ actor: AUDIT_ACTOR, bad: true, lines: ['审计没有完成：codex down'] });
   });
 
   it('a normal run never says its playtest is record-only', () => {

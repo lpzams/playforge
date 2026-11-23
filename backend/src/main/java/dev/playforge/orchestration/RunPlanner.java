@@ -30,8 +30,9 @@ public final class RunPlanner {
     }
 
     /**
-     * @param pipeline SINGLE (control group): CODE, then PLAYTEST, then COMMIT whatever the playtest found; no REVIEW,
-     *                 no FIX. Null means FULL.
+     * @param pipeline SINGLE (control group): CODE, then PLAYTEST, then REVIEW, then COMMIT whatever they found:
+     *                 the playtest and the review (an audit with FULL's first-review prompt) only record, nothing
+     *                 is fixed, and a failed audit still commits. Null means FULL.
      */
     public PlanDecision next(List<Step> history, Pipeline pipeline) {
         if (history.isEmpty()) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
@@ -39,6 +40,10 @@ public final class RunPlanner {
         Step last = history.getLast();
         if (last.getStatus() == StepStatus.RUNNING) {
             return new Execute(last.getType(), last.getRound(), last.getTrigger(), true);
+        }
+        if (last.getStatus() == StepStatus.FAILED && pipeline == Pipeline.SINGLE && last.getType() == StepType.REVIEW) {
+            // The audit is report only: an engine failure is on record, and the delivery never depends on it.
+            return exec(StepType.COMMIT, last.getRound());
         }
         if (last.getStatus() == StepStatus.FAILED) {
             return new Finish(RunStatus.FAILED, last.getType() + " step failed: " + last.getError());
@@ -48,9 +53,10 @@ public final class RunPlanner {
         if (pipeline == Pipeline.SINGLE) {
             return switch (last.getType()) {
                 case CODE -> exec(StepType.PLAYTEST, round);
-                case PLAYTEST -> exec(StepType.COMMIT, round); // report only: its ok is recorded, never acted on
+                case PLAYTEST -> exec(StepType.REVIEW, round); // report only: its ok is recorded, never acted on
+                case REVIEW -> exec(StepType.COMMIT, round); // the audit: blockers are recorded, never fixed
                 case COMMIT -> new Finish(RunStatus.SUCCEEDED, "committed");
-                case REVIEW, FIX -> new Finish(RunStatus.FAILED, last.getType() + " step in a SINGLE run");
+                case FIX -> new Finish(RunStatus.FAILED, last.getType() + " step in a SINGLE run");
             };
         }
         return switch (last.getType()) {

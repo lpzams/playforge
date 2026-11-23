@@ -14,8 +14,10 @@ import java.io.IOException;
 import java.util.NoSuchElementException;
 
 /**
- * SSE stream of a run's events. Replays history after {@code Last-Event-ID}, then streams live events,
- * and completes after RUN_FINISHED.
+ * SSE stream of a run's events. Replays history after {@code Last-Event-ID}, then streams live events, and
+ * completes after RUN_FINISHED. A finished run's whole history is replayed, including events appended after its
+ * RUN_FINISHED (an audit after the fact). The stream's last message is an {@code end} event (no id, not a run
+ * event): clients close on it rather than on RUN_FINISHED, so nothing that follows RUN_FINISHED is lost.
  */
 @RestController
 public class RunEventController {
@@ -44,9 +46,12 @@ public class RunEventController {
         // then are de-duplicated by seq, so nothing is lost or sent twice.
         synchronized (stream) {
             stream.subscription = publisher.subscribe(runId, stream::send);
+            stream.replaying = true;
             for (RunEvent e : publisher.history(runId, stream.lastSent)) {
                 stream.send(e);
             }
+            stream.replaying = false;
+            if (stream.sawFinished) stream.end();
         }
         emitter.onCompletion(stream::unsubscribe);
         emitter.onTimeout(stream::unsubscribe);
@@ -67,6 +72,9 @@ public class RunEventController {
         final SseEmitter emitter;
         long lastSent;
         boolean done;
+        /** While history is replayed, RUN_FINISHED doesn't end the stream: events appended after it follow. */
+        boolean replaying;
+        boolean sawFinished;
         AutoCloseable subscription;
 
         Stream(SseEmitter emitter, long lastSent) {
@@ -80,11 +88,22 @@ public class RunEventController {
                 emitter.send(SseEmitter.event().id(Long.toString(e.seq())).name(e.type().name()).data(e));
                 lastSent = e.seq();
                 if (e.type() == RunEventType.RUN_FINISHED) {
-                    done = true;
-                    emitter.complete();
+                    sawFinished = true;
+                    if (!replaying) end();
                 }
             } catch (IOException | IllegalStateException ex) {
                 done = true;
+                emitter.completeWithError(ex);
+            }
+        }
+
+        synchronized void end() {
+            if (done) return;
+            done = true;
+            try {
+                emitter.send(SseEmitter.event().name("end").data(""));
+                emitter.complete();
+            } catch (IOException | IllegalStateException ex) {
                 emitter.completeWithError(ex);
             }
         }

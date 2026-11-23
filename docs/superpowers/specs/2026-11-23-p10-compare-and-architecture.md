@@ -10,6 +10,7 @@
 
 - Run 增加字段 `pipeline`：`FULL`（默认，现在的流程）或 `SINGLE`（对照组）。Flyway `V4`：`runs.pipeline VARCHAR(16) NOT NULL DEFAULT 'FULL'`。
 - `SINGLE` 的流程：`CODE`（同样的模型、提示词、模板、沙箱、美术指引）→ `PLAYTEST`（同样的硬性检查 + AI 试玩员，**只记录、不卡门、不触发 FIX**）→ `COMMIT`。没有 REVIEW、没有 FIX。不管检查结果如何，都提交并导出预览——这就是"直接用 Agent"会交到用户手里的东西。Run 的状态：流程走完即 SUCCEEDED（交付了）；检查结果在 PLAYTEST_RESULT 事件里。评委打分照常（只报告）。
+- 审计（同一把尺子）：`SINGLE` 后来改为 `CODE → PLAYTEST（只记录）→ REVIEW（审计，只记录）→ COMMIT`。REVIEW 用和 FULL 第一轮完全相同的审查引擎和提示词（`PromptTemplates.review` + 相对 base 的 diff），`REVIEW_RESULT` 带 `"audit": true`，永不触发 FIX、不影响交付；审查引擎出错时这一步记为失败，照样提交。已经跑完的对照组不重新生成：`POST /api/runs/{runId}/audit`（202）在后台对该版本的 commit 做同样的审查（diff 和文件都取自 git 历史，不碰工作区、不提交），结果作为无 STEP 的 `REVIEW_RESULT {audit:true, parsed, blockers, issues}` 和 `LOG {"message":"审计审查：…"}` 追加到该 run 的事件里。只接受 SUCCEEDED、有 resultCommit、还没审计过的 SINGLE run，项目有进行中的版本时拒绝（409）。页面上两种都显示为「Codex 审计（仅记录，不修复）」。
 - 公平性：同一个 Claude 引擎和提示词；同一套硬性检查；AI 试玩员用同样的方法（读代码、写脚本、平台执行、记录断言）。限制：两边的试玩脚本是各自根据代码写的，不是同一份——在展示里如实说明。
 - API：`POST /api/projects` 接受可选 `"pipeline": "SINGLE"`（默认 FULL）；`ProjectView`/`RunView` 带上 `pipeline`。追加修改沿用项目第一次的 pipeline（对照组一般只有一版）。
 - 评测：`eval/run.mjs --pipeline single` 透传，报告标题注明，便于以后成规模对比（本次不跑批量）。

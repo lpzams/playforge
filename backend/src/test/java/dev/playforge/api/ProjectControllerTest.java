@@ -182,7 +182,7 @@ class ProjectControllerTest {
     }
 
     @Test
-    void singlePipelineProjectSkipsReviewAndFollowUpsInheritIt() throws Exception {
+    void singlePipelineProjectAuditsInsteadOfFixingAndFollowUpsInheritIt() throws Exception {
         String body = mvc.perform(post("/api/projects").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of("prompt", "单 Agent 对照：躲陨石", "pipeline", "SINGLE"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
@@ -196,7 +196,7 @@ class ProjectControllerTest {
         assertThat(run.get("pipeline").asText()).isEqualTo("SINGLE");
         List<String> types = new java.util.ArrayList<>();
         run.get("steps").forEach(s -> types.add(s.get("type").asText()));
-        assertThat(types).containsExactly("CODE", "PLAYTEST", "COMMIT");
+        assertThat(types).containsExactly("CODE", "PLAYTEST", "REVIEW", "COMMIT"); // the review is an audit: no FIX
         assertThat(getJson("/api/projects/" + projectId).get("pipeline").asText()).isEqualTo("SINGLE");
 
         String follow = mvc.perform(post("/api/projects/" + projectId + "/runs").contentType(MediaType.APPLICATION_JSON)

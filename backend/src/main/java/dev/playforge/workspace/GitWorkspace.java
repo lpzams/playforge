@@ -106,6 +106,39 @@ public final class GitWorkspace implements AutoCloseable {
         }
     }
 
+    /**
+     * Unified diff from {@code baseCommit} (null = empty tree) to {@code commit}, with the same exclusions as
+     * {@link #diffWorkingTree}: what that diff was when {@code commit} was made from the working tree. Reads only
+     * history, so the working tree and HEAD are left alone.
+     */
+    public String diffCommits(String baseCommit, String commit) {
+        Repository repo = git.getRepository();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (DiffFormatter fmt = new DiffFormatter(out)) {
+            fmt.setRepository(repo);
+            List<DiffEntry> entries = fmt.scan(baseTree(repo, baseCommit), baseTree(repo, commit)).stream()
+                    .filter(e -> !excludedFromCommitDiff(repo, e))
+                    .toList();
+            fmt.format(entries);
+            fmt.flush();
+            return out.toString(StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Writes every regular file of {@code commit}'s tree under {@code target} (created if needed). */
+    public void checkoutTreeTo(String commit, Path target) throws IOException {
+        Path root = target.toAbsolutePath().normalize();
+        Files.createDirectories(root);
+        forEachFile(commit, (path, content) -> {
+            Path file = root.resolve(path).normalize();
+            if (!file.startsWith(root)) throw new IOException("path escapes the target: " + path);
+            Files.createDirectories(file.getParent());
+            Files.copy(content, file, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        });
+    }
+
     /** Lockfiles and binary files add noise (and tokens) to reviews without being reviewable. */
     private static boolean excludedFromDiff(Repository repo, DiffEntry e) {
         String path = e.getChangeType() == DiffEntry.ChangeType.DELETE ? e.getOldPath() : e.getNewPath();
@@ -114,6 +147,19 @@ public final class GitWorkspace implements AutoCloseable {
         if (e.getChangeType() == DiffEntry.ChangeType.DELETE) return false;
         Path file = repo.getWorkTree().toPath().resolve(path);
         try (InputStream in = Files.newInputStream(file)) {
+            return RawText.isBinary(in.readNBytes(8000));
+        } catch (IOException ex) {
+            return false;
+        }
+    }
+
+    /** {@link #excludedFromDiff} for a diff between commits: the new content is read from the object store. */
+    private static boolean excludedFromCommitDiff(Repository repo, DiffEntry e) {
+        String path = e.getChangeType() == DiffEntry.ChangeType.DELETE ? e.getOldPath() : e.getNewPath();
+        String name = path.substring(path.lastIndexOf('/') + 1);
+        if (LOCKFILES.contains(name)) return true;
+        if (e.getChangeType() == DiffEntry.ChangeType.DELETE) return false;
+        try (InputStream in = repo.open(e.getNewId().toObjectId()).openStream()) {
             return RawText.isBinary(in.readNBytes(8000));
         } catch (IOException ex) {
             return false;

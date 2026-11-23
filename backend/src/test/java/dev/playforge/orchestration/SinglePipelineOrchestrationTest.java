@@ -39,7 +39,7 @@ import static dev.playforge.orchestration.OrchestrationTestConfig.ScriptedPlayte
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The SINGLE pipeline (control group): CODE -> PLAYTEST (report only) -> COMMIT. No review, no fix; whatever the
+ * The SINGLE pipeline (control group): CODE -> PLAYTEST (report only) -> REVIEW (audit, report only) -> COMMIT. No fix; whatever the
  * checks say, the build is committed and exported, because that is what a lone agent would hand over.
  */
 @SpringBootTest(properties = {"playforge.engines.coder=scripted", "playforge.engines.reviewer=scripted"})
@@ -109,15 +109,15 @@ class SinglePipelineOrchestrationTest {
         assertThat(run.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
         assertThat(run.getError()).isNull();
         assertThat(run.getResultCommit()).matches("[0-9a-f]{40}");
-        assertThat(stepTypes(run)).containsExactly(StepType.CODE, StepType.PLAYTEST, StepType.COMMIT);
-        assertThat(scriptedReviewer.calls).isEmpty();
+        assertThat(stepTypes(run)).containsExactly(StepType.CODE, StepType.PLAYTEST, StepType.REVIEW, StepType.COMMIT);
+        assertThat(scriptedReviewer.calls).hasSize(1); // the audit: same reviewer, report only
         assertThat(scriptedCoder.calls).hasSize(1);
         assertThat(EXPORTS).containsExactly("dist -> " + props.previewDir().resolve(run.getProjectId()));
         assertThat(events(run, RunEventType.RUN_FINISHED).getLast().payload().get("status").toString()).isEqualTo("SUCCEEDED");
     }
 
     @Test
-    void passingGameIsDeliveredWithoutReview() {
+    void passingGameIsAuditedAndDelivered() {
         Run run = run();
 
         assertDelivered(run);
@@ -156,6 +156,51 @@ class SinglePipelineOrchestrationTest {
         assertThat(ai).containsEntry("waived", false);
         assertThat(scriptedJudge.calls).hasSize(1);
         assertThat(events(run, RunEventType.FUN_SCORE)).hasSize(1);
+    }
+
+    static final String BLOCKER = "{\"issues\":[{\"severity\":\"BLOCKER\",\"file\":\"main.js\",\"line\":3,\"message\":\"restart keeps the old score\"}]}";
+
+    @Test
+    void auditUsesTheFullReviewPromptWithTheDiffFromTheBase() {
+        Run run = run();
+
+        assertDelivered(run);
+        String prompt = scriptedReviewer.calls.getFirst().prompt();
+        String diff = prompt.substring(prompt.indexOf("Changes (unified diff):\n") + "Changes (unified diff):\n".length(),
+                prompt.indexOf("\n\nCheck correctness"));
+        assertThat(prompt).isEqualTo(PromptTemplates.review("接金币", diff));
+        assertThat(diff).contains("game-1.js"); // the coder's file, diffed from the empty base
+        RunEvent result = events(run, RunEventType.REVIEW_RESULT).getLast();
+        assertThat(result.payload()).containsEntry("audit", true).containsEntry("parsed", true).containsEntry("blockers", 0);
+    }
+
+    @Test
+    void blockingAuditIsRecordedNeverFixedAndTheGameIsStillCommitted() {
+        scriptedReviewer.script.add((r, s, k, c) -> ScriptedEngine.text(BLOCKER));
+        Run run = run();
+
+        assertDelivered(run); // the coder is called once: no FIX
+        assertThat(stepTypes(run)).doesNotContain(StepType.FIX);
+        Step review = store.listSteps(run.getId()).get(2);
+        assertThat(review.getOk()).isFalse();
+        assertThat(review.getOutputJson()).contains("restart keeps the old score");
+        RunEvent result = events(run, RunEventType.REVIEW_RESULT).getLast();
+        assertThat(result.payload()).containsEntry("audit", true).containsEntry("blockers", 1);
+        assertThat(result.payload().get("issues").toString()).contains("restart keeps the old score");
+    }
+
+    @Test
+    void failedAuditIsRecordedAndTheGameIsStillCommitted() {
+        scriptedReviewer.script.add((r, s, k, c) -> { throw new EngineException("codex down", false, null); });
+        Run run = run();
+
+        assertThat(run.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(run.getResultCommit()).matches("[0-9a-f]{40}");
+        assertThat(stepTypes(run)).containsExactly(StepType.CODE, StepType.PLAYTEST, StepType.REVIEW, StepType.COMMIT);
+        Step review = store.listSteps(run.getId()).get(2);
+        assertThat(review.getStatus()).isEqualTo(dev.playforge.run.StepStatus.FAILED);
+        assertThat(review.getError()).contains("codex down");
+        assertThat(events(run, RunEventType.REVIEW_RESULT)).isEmpty();
     }
 
     @Test

@@ -332,8 +332,10 @@ public class RunOrchestrator {
                 if (!report.parsed()) {
                     events.publish(runId, RunEventType.REVIEW_UNPARSEABLE, SYSTEM, mapOf("raw", truncate(r.finalText(), 4000)));
                 }
-                events.publish(runId, RunEventType.REVIEW_RESULT, SYSTEM,
-                        mapOf("parsed", report.parsed(), "blockers", report.blockers().size(), "issues", report.issues()));
+                Map<String, Object> result = mapOf("parsed", report.parsed(), "blockers", report.blockers().size(), "issues", report.issues());
+                // SINGLE: the same review as FULL's first one, as an audit: recorded, never fixed (the planner commits next).
+                if (ctx.run().getPipeline() == Pipeline.SINGLE) result.put("audit", true);
+                events.publish(runId, RunEventType.REVIEW_RESULT, SYSTEM, result);
                 store.completeStep(step.getId(), !report.hasBlockers(), write(report));
             }
             case PLAYTEST -> playtest(ctx, step, history);

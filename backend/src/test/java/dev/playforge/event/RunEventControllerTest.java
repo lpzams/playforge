@@ -61,6 +61,33 @@ class RunEventControllerTest {
     }
 
     @Test
+    void replaysEventsAppendedAfterTheRunFinishedThenEnds() throws Exception {
+        long run = newRun();
+        publisher.publish(run, RunEventType.LOG, "system", Map.of());
+        publisher.publish(run, RunEventType.RUN_FINISHED, "system", Map.of("status", "SUCCEEDED"));
+        publisher.publish(run, RunEventType.REVIEW_RESULT, "system", Map.of("audit", true)); // an audit after the fact
+        publisher.publish(run, RunEventType.LOG, "system", Map.of("message", "审计审查：没有发现问题"));
+
+        HttpResponse<Stream<String>> res = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/runs/" + run + "/events"))
+                .header("Accept", "text/event-stream").timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofLines());
+        List<String> names = res.body().filter(l -> l.startsWith("event:")).map(l -> l.substring(6).trim()).toList();
+
+        assertThat(names).containsExactly("LOG", "RUN_FINISHED", "REVIEW_RESULT", "LOG", "end");
+    }
+
+    @Test
+    void liveStreamEndsAfterRunFinished() throws Exception {
+        long run = newRun();
+        CompletableFuture<List<String>> names = http.sendAsync(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/runs/" + run + "/events"))
+                        .header("Accept", "text/event-stream").timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofLines())
+                .thenApply(r -> r.body().filter(l -> l.startsWith("event:")).map(l -> l.substring(6).trim()).toList());
+        Thread.sleep(300);
+        publisher.publish(run, RunEventType.RUN_FINISHED, "system", Map.of("status", "SUCCEEDED"));
+
+        assertThat(names.get(10, TimeUnit.SECONDS)).containsExactly("RUN_FINISHED", "end");
+    }
+
+    @Test
     void unknownRunIs404() throws Exception {
         HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/runs/987654321/events"))
                 .header("Accept", "text/event-stream").timeout(Duration.ofSeconds(5)).build(), HttpResponse.BodyHandlers.ofString());

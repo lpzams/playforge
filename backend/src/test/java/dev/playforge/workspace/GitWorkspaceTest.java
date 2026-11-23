@@ -86,6 +86,47 @@ class GitWorkspaceTest {
     }
 
     @Test
+    void diffCommitsMatchesTheWorkingTreeDiffItWasCommittedFrom() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("a.txt"), "hello");
+            String first = ws.commitAll("first");
+            Files.writeString(dir.resolve("a.txt"), "hello\nworld");
+            Files.writeString(dir.resolve("package-lock.json"), "{}");
+            Files.write(dir.resolve("logo.png"), new byte[]{(byte) 0x89, 'P', 'N', 'G', 0, 0, 0, 13, 1, 2, 0});
+            Files.writeString(dir.resolve("b.js"), "let b = 1;");
+            String expected = ws.diffWorkingTree(first);
+            String second = ws.commitAll("second");
+            Files.writeString(dir.resolve("a.txt"), "later edits are not part of it");
+            String third = ws.commitAll("third");
+
+            assertThat(ws.diffCommits(first, second)).isEqualTo(expected)
+                    .contains("+world").contains("b.js").doesNotContain("package-lock.json").doesNotContain("logo.png");
+            assertThat(ws.diffCommits(null, first)).contains("a.txt").contains("+hello");
+            assertThat(ws.diffCommits(second, third)).contains("later edits");
+            assertThat(ws.head()).contains(third); // reading history moves nothing
+        }
+    }
+
+    @Test
+    void checkoutTreeToWritesACommitsFilesElsewhere() throws Exception {
+        Path out = dir.resolveSibling(dir.getFileName() + "-out");
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.createDirectories(dir.resolve("src"));
+            Files.writeString(dir.resolve("src/main.js"), "v1");
+            String first = ws.commitAll("first");
+            Files.writeString(dir.resolve("src/main.js"), "v2");
+            Files.writeString(dir.resolve("extra.js"), "added later");
+            ws.commitAll("second");
+
+            ws.checkoutTreeTo(first, out);
+
+            assertThat(Files.readString(out.resolve("src/main.js"))).isEqualTo("v1");
+            assertThat(out.resolve("extra.js")).doesNotExist();
+            assertThat(Files.readString(dir.resolve("src/main.js"))).isEqualTo("v2");
+        }
+    }
+
+    @Test
     void commitWithoutChangesReturnsHead() throws Exception {
         try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
             Files.writeString(dir.resolve("a.txt"), "hello");
