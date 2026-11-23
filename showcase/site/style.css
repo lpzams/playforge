@@ -260,6 +260,7 @@ a.mini-hint { color: var(--accent); }
 .metric .bad { color: var(--danger); }
 .metric .good { color: var(--text); }
 .metric-fails { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.metric-fails .loc { display: block; font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--muted); margin-top: 1px; }
 .why { margin-top: 24px; max-width: 860px; }
 .why-title { font-size: 17px; margin: 0 0 8px; }
 .why-lead { margin: 14px 0 8px; font-size: 14px; color: var(--text-2); }

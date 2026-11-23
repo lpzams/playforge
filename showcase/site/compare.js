@@ -44,6 +44,23 @@ const Compare = (() => {
 
   const payloadOf = (s, type) => s.events.find((e) => e.type === type)?.payload || null;
   const blockersOf = (s) => arr(payloadOf(s, 'REVIEW_RESULT')?.issues).filter((i) => i.severity === 'BLOCKER');
+  const locOf = (i) => (i.file ? `${i.file}${i.line != null ? ':' + i.line : ''}` : null);
+  /** The control group's REVIEW step is a Codex audit (report only), not a step of a fix loop. */
+  const isAudit = (run, s) => s.type === 'REVIEW' && (!!(run && run.pipeline === 'SINGLE') || payloadOf(s, 'REVIEW_RESULT')?.audit === true);
+  const loopReviews = (run, ss) => ss.filter((s) => s.type === 'REVIEW' && !isAudit(run, s));
+
+  /**
+   * The Codex audit of a control run (report only), from its last REVIEW_RESULT marked audit — inside the run or
+   * added after RUN_FINISHED. Null when the run was never audited.
+   */
+  function audit(run) {
+    const found = arr(run && run.events).filter((e) => e.type === 'REVIEW_RESULT' && e.payload && e.payload.audit === true);
+    if (!found.length) return null;
+    const p = found[found.length - 1].payload;
+    const issues = arr(p.issues).map((i) => ({ severity: i.severity, loc: locOf(i), text: firstSentence(i.message || '') }));
+    const blockers = issues.filter((i) => i.severity === 'BLOCKER').length;
+    return { parsed: p.parsed !== false, blockers, suggestions: issues.length - blockers, issues };
+  }
   const aiOf = (p) => {
     const a = p && p.aiPlay;
     if (!a || a.skipped) return null;
@@ -74,7 +91,8 @@ const Compare = (() => {
       checks: { passed: list.length - failed.length, total: list.length, failed },
       ai,
       fun: fun ? { scores: fun.scores || {}, summary: fun.summary || '' } : null,
-      reviews: ss.filter((s) => s.type === 'REVIEW').length,
+      reviews: loopReviews(run, ss).length,
+      audit: audit(run),
       fixes: ss.filter((s) => s.type === 'FIX').length,
     };
   }
@@ -95,7 +113,7 @@ const Compare = (() => {
     const out = [];
     const seenReview = new Set();
     for (let i = 0; i < ss.length; i++) {
-      if (ss[i].type !== 'REVIEW') continue;
+      if (ss[i].type !== 'REVIEW' || isAudit(run, ss[i])) continue;
       for (const b of blockersOf(ss[i])) {
         if (seenReview.has(b.message)) continue;
         seenReview.add(b.message);
@@ -112,7 +130,7 @@ const Compare = (() => {
         }
         if (!fix) fix = '审查轮数用完，交给试玩结果仲裁';
         out.push({ layer: 'review', label: LAYER_LABELS.review, text: firstSentence(b.message),
-          loc: b.file ? `${b.file}${b.line != null ? ':' + b.line : ''}` : null, fix, at: i, order: 0 });
+          loc: locOf(b), fix, at: i, order: 0 });
       }
     }
 
@@ -151,6 +169,43 @@ const Compare = (() => {
       .map(({ layer, label, text, loc, fix }) => ({ layer, label, text, loc, fix }));
   }
 
+  /** "单 Agent 交付的代码经 Codex 审计：…" for the left column. */
+  function auditLine(a) {
+    const head = '单 Agent 交付的代码经 Codex 审计：';
+    if (!a.parsed) return `${head}Codex 没有给出结论`;
+    return a.blockers ? `${head}${a.blockers} 个必须修改的问题（未修复）` : `${head}没有必须修改的问题`;
+  }
+
+  /** "PlayForge：Codex 审查拦下 M 个…，修复循环 K 轮后复查通过" for the right column. */
+  function reviewLine(r) {
+    if (!r.blockers) return 'PlayForge：Codex 审查一次通过，没有必须修改的问题';
+    return `PlayForge：Codex 审查拦下 ${r.blockers} 个必须修改的问题，修复循环 ${r.rounds} 轮后${r.passed ? '复查通过' : '仍有问题，交给试玩结果仲裁'}`;
+  }
+
+  /**
+   * The same Codex review standard on both sides: the audit blockers the single agent shipped (left, not fixed) and
+   * the review blockers the platform caught in its loop (right, all rounds). Not paired one to one: two reviews word
+   * the same problem differently, and matching them by wording would be a guess.
+   */
+  function reviewComparison(left, platformRun, caught) {
+    if (!left.audit) return null;
+    const ss = steps(platformRun);
+    const reviews = loopReviews(platformRun, ss);
+    const lastReview = reviews[reviews.length - 1];
+    const items = caught.filter((i) => i.layer === 'review').map((i) => ({ ...i,
+      status: /修好|不再报/.test(i.fix) ? '拦下并修好' : '拦下，审查轮数用完' }));
+    const right = { blockers: items.length,
+      rounds: ss.filter((s) => s.type === 'FIX' && s.trigger === 'REVIEW').length,
+      passed: !lastReview || !blockersOf(lastReview).length, items };
+    right.line = reviewLine(right);
+    const a = left.audit;
+    return {
+      left: { parsed: a.parsed, blockers: a.blockers, suggestions: a.suggestions, line: auditLine(a),
+        items: a.issues.filter((i) => i.severity === 'BLOCKER').map((i) => ({ text: i.text, loc: i.loc, status: '交付时仍带着' })) },
+      right,
+    };
+  }
+
   /**
    * Single agent (left) vs PlayForge (right): checks and identical AI assertions that pass on the right but failed on
    * the left; the left's failed assertions that the right's own script has no identical counterpart for; and what
@@ -172,7 +227,8 @@ const Compare = (() => {
         else if (!rightAi.has(m)) leftOnly.push(m);
       }
     }
-    return { left, right, fixed, leftOnly, intercepted: intercepted(platformRun) };
+    const caught = intercepted(platformRun);
+    return { left, right, fixed, leftOnly, intercepted: caught, audit: reviewComparison(left, platformRun, caught) };
   }
 
   /** "同样的模型单独交付时：…。在这里由 … 拦下，…后交付：…。" for the architecture page. */
@@ -183,7 +239,17 @@ const Compare = (() => {
     const counts = ['review', 'probe', 'ai'].map((l) => [l, d.intercepted.filter((i) => i.layer === l).length]).filter(([, n]) => n);
     const caught = counts.length ? `在这里由${counts.map(([l, n]) => `${LAYER_LABELS[l]}拦下 ${n} 个问题`).join('、')}` : '在这里每道关都一次通过';
     const loop = d.right.fixes ? `，经过 ${d.right.fixes} 轮修复循环后交付` : '，直接交付';
-    return `${leftText}${caught}${loop}：${checksLine(d.right)}，${aiLine(d.right)}。`;
+    let audited = '';
+    if (d.audit) {
+      const l = d.audit.left;
+      const r = d.audit.right;
+      const leftPart = !l.parsed ? '单 Agent 交付的代码做了审计，但 Codex 没有给出结论'
+        : l.blockers ? `单 Agent 交付的代码审计出 ${l.blockers} 个必须修改的问题，没有修复` : '单 Agent 交付的代码审计没有必须修改的问题';
+      const rightPart = !r.blockers ? 'PlayForge 的审查一次通过'
+        : `PlayForge 的审查拦下 ${r.blockers} 个，修复循环 ${r.rounds} 轮后${r.passed ? '复查通过' : '仍有问题，交给试玩结果仲裁'}`;
+      audited = `用同一个 Codex 审查标准衡量：${leftPart}；${rightPart}。`;
+    }
+    return `${leftText}${caught}${loop}：${checksLine(d.right)}，${aiLine(d.right)}。${audited}`;
   }
 
   /** Diagram parts (see architecture.js) each kind of step uses. */
@@ -195,6 +261,15 @@ const Compare = (() => {
     COMMIT: ['planner', 'git'],
   };
   const LAYER_OF = { CODE: 'write', REVIEW: 'review', FIX: 'fix', PLAYTEST: 'playtest', COMMIT: 'commit' };
+
+  function auditFound(p) {
+    if (!p || p.parsed === false) return 'Codex 没有给出结论';
+    const issues = arr(p.issues);
+    const blockers = issues.filter((x) => x.severity === 'BLOCKER').length;
+    const others = issues.length - blockers;
+    return blockers ? `Codex 指出 ${blockers} 个必须修改的问题${others ? `（另有 ${others} 条建议）` : ''}`
+      : `Codex 没有发现必须修改的问题${others ? `（${others} 条建议）` : ''}`;
+  }
 
   function blockedSummary(events) {
     const reqs = events.filter((e) => e.type === 'NETWORK_BLOCKED').flatMap((e) => arr(e.payload && e.payload.requests));
@@ -218,7 +293,7 @@ const Compare = (() => {
     let reviews = 0;
     ss.forEach((s, i) => {
       const next = ss[i + 1];
-      const arrow = next ? ` → ${s.type === 'REVIEW' ? '状态机进入 ' : ''}${next.type}` : failedRun ? ' → 运行失败' : '';
+      const arrow = next ? ` → ${s.type === 'REVIEW' && !isAudit(run, s) ? '状态机进入 ' : ''}${next.type}` : failedRun ? ' → 运行失败' : '';
       const resumed = s.resume ? '（服务重启后从断点续跑）' : '';
       const parts = [...(PARTS[s.type] || ['planner'])];
       let text;
@@ -227,6 +302,9 @@ const Compare = (() => {
         const files = new Set(s.events.filter((e) => e.type === 'FILE_CHANGED').map((e) => e.payload && e.payload.path)).size;
         const what = runIndex ? '按修改需求改代码' : `写第一版${files ? `，改动 ${files} 个文件` : ''}`;
         text = `CODE${resumed}：状态机派 Claude 在沙箱里${what}${arrow}`;
+      } else if (s.type === 'REVIEW' && isAudit(run, s)) {
+        parts.splice(parts.indexOf('review'), 1); // an audit uses Codex, not the review loop
+        text = `REVIEW（审计）${resumed}：${auditFound(payloadOf(s, 'REVIEW_RESULT'))}。对照组只审计，不修复${arrow}`;
       } else if (s.type === 'REVIEW') {
         reviews++;
         const r = payloadOf(s, 'REVIEW_RESULT');
@@ -277,12 +355,19 @@ const Compare = (() => {
       const blocked = blockedSummary(s.events);
       if (blocked) rows.push({ tag: 'NETWORK_BLOCKED', layer: 'egress', parts: ['egress', 'sandbox'], text: blocked, bad: false, resume: false });
     });
-    const n = arr(run && run.events).length;
+    const evs = arr(run && run.events);
+    const finishedAt = evs.findIndex((e) => e.type === 'RUN_FINISHED');
+    const late = finishedAt < 0 ? [] : evs.slice(finishedAt + 1).filter((e) => e.type === 'REVIEW_RESULT' && e.payload && e.payload.audit === true);
+    if (late.length) {
+      rows.push({ tag: 'AUDIT', layer: 'review', parts: ['engine', 'eng-codex', 'sandbox'], bad: false, resume: false,
+        text: `事后审计：运行结束后用同一个 Codex 审查标准审计交付的代码，${auditFound(late[late.length - 1].payload)}，只报告不修复` });
+    }
+    const n = evs.length;
     if (n) rows.push({ tag: 'EVENTS', layer: 'events', parts: ['events', 'planner'], text: `全程 ${n} 条事件落库，回放就来自这里`, bad: false, resume: false });
     return rows;
   }
 
-  return { LAYER_LABELS, checkName, failText, steps, metrics, checksLine, aiLine, intercepted, differences, summary, timeline };
+  return { LAYER_LABELS, checkName, failText, steps, metrics, checksLine, aiLine, auditLine, reviewLine, intercepted, differences, summary, timeline };
 })();
 
 if (typeof module !== 'undefined' && module.exports) module.exports = Compare;

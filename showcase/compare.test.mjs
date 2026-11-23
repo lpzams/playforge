@@ -221,3 +221,106 @@ test('summary for the architecture page: what the single agent shipped and which
 test('layer labels are the ones shown on the pages', () => {
   assert.deepEqual(Compare.LAYER_LABELS, { review: '交叉审查（Codex）', probe: '硬性检查（探针）', ai: 'AI 实玩' });
 });
+
+// --- Codex audit of the control group (report only): the same review standard on both sides. ---
+
+const AUDIT_ISSUES = [
+  { severity: 'BLOCKER', file: 'src/main.js', line: 40, message: 'Space after game over only calls reset(). The player must press twice.' },
+  { severity: 'BLOCKER', file: 'src/main.js', line: null, message: 'Missed coins are never counted, so the game cannot end.' },
+  { severity: 'SUGGESTION', file: 'src/main.js', line: 3, message: 'Extract constants' },
+];
+const auditEvent = (sec, extra = {}) => ev('REVIEW_RESULT', { audit: true, parsed: true, blockers: 2, issues: AUDIT_ISSUES, ...extra }, sec);
+
+/** New control runs: CODE → PLAYTEST → REVIEW (audit, report only) → COMMIT. */
+function auditedInsideRun() {
+  const run = baselineRun();
+  const i = run.events.findIndex((e) => e.type === 'STEP_STARTED' && e.payload.type === 'COMMIT');
+  run.events.splice(i, 0, step('REVIEW', 56), auditEvent(70), done(70));
+  return run;
+}
+
+/** An already finished control run, audited afterwards: the REVIEW_RESULT comes after RUN_FINISHED. */
+function auditedAfterFinish() {
+  const run = baselineRun();
+  run.events.push(auditEvent(900));
+  return run;
+}
+
+test('metrics: the control group\'s Codex audit, inside the run or after RUN_FINISHED', () => {
+  for (const run of [auditedInsideRun(), auditedAfterFinish()]) {
+    const m = Compare.metrics(run);
+    assert.equal(m.audit.parsed, true);
+    assert.equal(m.audit.blockers, 2);
+    assert.equal(m.audit.suggestions, 1);
+    assert.deepEqual(m.audit.issues.map((x) => [x.severity, x.loc, x.text]), [
+      ['BLOCKER', 'src/main.js:40', 'Space after game over only calls reset().'],
+      ['BLOCKER', 'src/main.js', 'Missed coins are never counted, so the game cannot end.'],
+      ['SUGGESTION', 'src/main.js:3', 'Extract constants'],
+    ]);
+    // The audit is not a review of the run's own loop.
+    assert.equal(m.reviews, 0);
+  }
+});
+
+test('metrics: no audit event means audit is null (older data), and the platform\'s own reviews are not an audit', () => {
+  assert.equal(Compare.metrics(baselineRun()).audit, null);
+  assert.equal(Compare.metrics(platformRun()).audit, null);
+  const unparsed = baselineRun();
+  unparsed.events.push(ev('REVIEW_RESULT', { audit: true, parsed: false, blockers: 0, issues: [] }, 900));
+  assert.deepEqual(Compare.metrics(unparsed).audit, { parsed: false, blockers: 0, suggestions: 0, issues: [] });
+});
+
+test('differences: audit blockers the single agent still shipped (left) next to the review blockers the platform caught and fixed (right)', () => {
+  for (const run of [auditedInsideRun(), auditedAfterFinish()]) {
+    const d = Compare.differences(run, platformRun());
+    assert.equal(d.audit.left.line, '单 Agent 交付的代码经 Codex 审计：2 个必须修改的问题（未修复）');
+    assert.deepEqual(d.audit.left.items, [
+      { text: 'Space after game over only calls reset().', loc: 'src/main.js:40', status: '交付时仍带着' },
+      { text: 'Missed coins are never counted, so the game cannot end.', loc: 'src/main.js', status: '交付时仍带着' },
+    ]);
+    assert.equal(d.audit.right.blockers, 2);
+    assert.equal(d.audit.right.rounds, 1);
+    assert.equal(d.audit.right.line, 'PlayForge：Codex 审查拦下 2 个必须修改的问题，修复循环 1 轮后复查通过');
+    assert.deepEqual(d.audit.right.items.map((x) => [x.text, x.status]), [
+      ['Space after game over only calls reset().', '拦下并修好'],
+      ['Coins spawn outside the canvas', '拦下并修好'],
+    ]);
+    // The playtest-based differences stay as they were.
+    assert.equal(d.fixed.length, 2);
+    assert.deepEqual(d.leftOnly, ['Missing three coins ends the game']);
+  }
+  assert.equal(Compare.differences(baselineRun(), platformRun()).audit, null);
+});
+
+test('audit lines: nothing to fix, no conclusion, and a review that ran out of rounds', () => {
+  assert.equal(Compare.auditLine({ parsed: true, blockers: 0 }), '单 Agent 交付的代码经 Codex 审计：没有必须修改的问题');
+  assert.equal(Compare.auditLine({ parsed: false, blockers: 0 }), '单 Agent 交付的代码经 Codex 审计：Codex 没有给出结论');
+  assert.equal(Compare.reviewLine({ blockers: 0, rounds: 0, passed: true }), 'PlayForge：Codex 审查一次通过，没有必须修改的问题');
+  assert.equal(Compare.reviewLine({ blockers: 1, rounds: 2, passed: false }), 'PlayForge：Codex 审查拦下 1 个必须修改的问题，修复循环 2 轮后仍有问题，交给试玩结果仲裁');
+});
+
+test('summary mentions the audit numbers when the control group was audited', () => {
+  const base = '同样的模型单独交付时：硬性检查 7/8 项通过，AI 实玩 2/4 项通过（没过：重新开始后，游戏没有回到初始状态；Catching a coin increases the score；Missing three coins ends the game）。'
+    + '在这里由交叉审查（Codex）拦下 2 个问题、AI 实玩拦下 1 个问题，经过 2 轮修复循环后交付：硬性检查 8/8 项通过，AI 实玩 3/3 项通过。';
+  const audited = base + '用同一个 Codex 审查标准衡量：单 Agent 交付的代码审计出 2 个必须修改的问题，没有修复；PlayForge 的审查拦下 2 个，修复循环 1 轮后复查通过。';
+  assert.equal(Compare.summary(auditedInsideRun(), platformRun()), audited);
+  assert.equal(Compare.summary(auditedAfterFinish(), platformRun()), audited);
+  assert.equal(Compare.summary(baselineRun(), platformRun()), base);
+});
+
+test('timeline: the control group\'s audit is report only, inside the run or added after it finished', () => {
+  const inside = Compare.timeline(auditedInsideRun());
+  assert.deepEqual(inside.map((r) => r.text).slice(1, 4), [
+    'PLAYTEST：硬性检查 1 项未过（重新开始），AI 实玩 2 项未过；AI 评委打分（只报告）。对照组只记录，不触发修复 → REVIEW',
+    'REVIEW（审计）：Codex 指出 2 个必须修改的问题（另有 1 条建议）。对照组只审计，不修复 → COMMIT',
+    'COMMIT：提交到 Git，导出可以玩的预览',
+  ]);
+  assert.equal(inside[2].layer, 'review');
+  const after = Compare.timeline(auditedAfterFinish());
+  const row = after.find((r) => r.tag === 'AUDIT');
+  assert.equal(row.text, '事后审计：运行结束后用同一个 Codex 审查标准审计交付的代码，Codex 指出 2 个必须修改的问题（另有 1 条建议），只报告不修复');
+  // An audit uses Codex but not the review loop (no rounds, no fixes).
+  assert.ok(row.parts.includes('eng-codex') && !row.parts.includes('review'));
+  assert.ok(inside[2].parts.includes('eng-codex') && !inside[2].parts.includes('review'));
+  assert.equal(after.indexOf(row), after.length - 2); // before the event-log row
+});
