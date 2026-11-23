@@ -51,14 +51,18 @@ describe('openRunStream', () => {
     expect(got).toEqual([1, 2, 3, 4]);
   });
 
-  it('closes on RUN_FINISHED and ignores later events', () => {
+  it('reports RUN_FINISHED, keeps the events after it (an audit), and closes on the end message', () => {
     const { fake, got, onFinished } = open();
     fake.push(1);
     fake.push(2, 'RUN_FINISHED');
     expect(onFinished).toHaveBeenCalledTimes(1);
+    expect(fake.close).not.toHaveBeenCalled();
+    fake.push(3, 'REVIEW_RESULT');
+    fake.emit('end', '');
     expect(fake.close).toHaveBeenCalled();
-    fake.push(3);
-    expect(got).toEqual([1, 2]);
+    fake.push(4);
+    expect(got).toEqual([1, 2, 3]);
+    expect(onFinished).toHaveBeenCalledTimes(1);
   });
 
   it('close() stops delivery', () => {

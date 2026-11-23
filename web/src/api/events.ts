@@ -10,14 +10,18 @@ export const EVENT_TYPES = [
   'NETWORK_BLOCKED',
 ] as const;
 
+/** Name of the message that closes a finished run's stream. */
+export const END_EVENT = 'end';
+
 export interface RunStream {
   close(): void;
 }
 
 /**
  * Subscribes to a run's event stream. Events are delivered once each, in seq order: after a dropped connection the
- * browser reconnects with Last-Event-ID and the server may replay a few, which are skipped here. On RUN_FINISHED
- * the stream closes itself; otherwise EventSource would reconnect to a finished run and wait forever.
+ * browser reconnects with Last-Event-ID and the server may replay a few, which are skipped here. RUN_FINISHED calls
+ * onFinished; the stream closes itself on the server's closing "end" message (sent after the last event, which may
+ * come after RUN_FINISHED: an audit added later). Otherwise EventSource would reconnect to a finished run forever.
  */
 export function openRunStream(
   runId: number,
@@ -46,12 +50,11 @@ export function openRunStream(
     if (!event || typeof event.seq !== 'number' || event.seq <= lastSeq) return;
     lastSeq = event.seq;
     onEvent(event);
-    if (event.type === 'RUN_FINISHED') {
-      close();
-      onFinished?.();
-    }
+    if (event.type === 'RUN_FINISHED') onFinished?.();
   };
 
   for (const type of EVENT_TYPES) source.addEventListener(type, handle as EventListener);
+  // Not a run event: the server's last message on a finished run's stream.
+  source.addEventListener(END_EVENT, close);
   return { close };
 }
