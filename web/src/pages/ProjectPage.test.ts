@@ -517,7 +517,7 @@ describe('ProjectPage', () => {
     lastSource().push({ seq: 3, type: 'STEP_FINISHED', ts: '2026-11-15T00:00:30Z', payload: { status: 'DONE' } });
     lastSource().push({ seq: 4, type: 'RUN_FINISHED', ts: '2026-11-15T00:00:40Z', payload: { status: 'SUCCEEDED' } });
     await flushPromises();
-    expect(w.find('[data-test="cost"]').text()).toBe('用时 40 秒');
+    expect(w.find('[data-test="cost"]').text()).toBe('用时 29 秒'); // the CODE step's working time, 1 s → 30 s
 
     stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'RUNNING')]))]]);
     const live = await mountPage();

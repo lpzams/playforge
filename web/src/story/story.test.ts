@@ -234,7 +234,7 @@ describe('cost', () => {
     expect(formatTokens(9_990)).toBe('1 万');
   });
 
-  it('sums USAGE per engine and times the run from start to finish', () => {
+  it('sums USAGE per engine and times the run as the sum of its steps', () => {
     const c = runCost([
       ev('RUN_STARTED', {}, 0),
       step('CODE', 1),
@@ -245,12 +245,12 @@ describe('cost', () => {
       ev('USAGE', { inputTokens: 41_000, outputTokens: 700 }, 150, 'claude'),
       ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 161),
     ]);
-    expect(c.ms).toBe(161_000);
+    expect(c.ms).toBe(160_000); // the steps run from 1 s to 161 s; the second before the first step is not counted
     expect(c.engines).toEqual([
       { source: 'claude', label: 'Claude', inputTokens: 341_000, outputTokens: 8_700 },
       { source: 'codex', label: 'Codex', inputTokens: 12_000, outputTokens: 950 },
     ]);
-    expect(costLine(c)).toBe('用时 2 分 41 秒 · Claude 输入 34.1 万 / 输出 8.7 千 token · Codex 输入 1.2 万 / 输出 950 token');
+    expect(costLine(c)).toBe('用时 2 分 40 秒 · Claude 输入 34.1 万 / 输出 8.7 千 token · Codex 输入 1.2 万 / 输出 950 token');
   });
 
   it('while running, counts up to now; only the engines used so far appear', () => {
@@ -259,12 +259,93 @@ describe('cost', () => {
       step('CODE', 1),
       ev('USAGE', { inputTokens: 5_000, outputTokens: 400 }, 20, 'claude'),
     ], t0 + 45_000);
-    expect(c.ms).toBe(45_000);
-    expect(costLine(c)).toBe('用时 45 秒 · Claude 输入 5 千 / 输出 400 token');
+    expect(c.ms).toBe(44_000);
+    expect(costLine(c)).toBe('用时 44 秒 · Claude 输入 5 千 / 输出 400 token');
   });
 
   it('leaves the token part out without USAGE events, and says nothing without events', () => {
     expect(costLine(runCost([ev('RUN_STARTED', {}, 0), ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 2)]))).toBe('用时 2 秒');
     expect(costLine(runCost([]))).toBe('');
+  });
+
+  // "用时" is the steps' working time: downtime between an interruption and its resumption doesn't count.
+  const H = 3600;
+  const resume = (type: string, at: number) => ev('STEP_STARTED', { type, trigger: 'NONE', round: 0, resume: true }, at);
+  const msOf = (time: string) => {
+    const m = /^(?:(\d+) 分 )?(\d+) 秒$/.exec(time);
+    return m ? (Number(m[1] ?? 0) * 60 + Number(m[2])) * 1000 : 0;
+  };
+  const stepTotal = (events: RunEvent[]) => buildStory(events, { previewBase: null }).entries
+    .filter((e) => !e.key.endsWith('-judge')).reduce((n, e) => n + msOf(e.time), 0);
+
+  it('a normal run takes as long as its steps together, and agrees with the steps told', () => {
+    const events = [
+      ev('RUN_STARTED', {}, 0),
+      step('CODE', 2), ev('STEP_FINISHED', { status: 'DONE' }, 62),
+      step('REVIEW', 62), ev('REVIEW_RESULT', { issues: [] }, 80), ev('STEP_FINISHED', { status: 'DONE' }, 80),
+      step('COMMIT', 80), ev('STEP_FINISHED', { status: 'DONE' }, 81),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 83),
+    ];
+    expect(runCost(events).ms).toBe(79_000);
+    expect(stepTotal(events)).toBe(79_000);
+  });
+
+  it('a restart between two steps: the hours the server was down do not count', () => {
+    const events = [
+      ev('RUN_STARTED', { resumed: false }, 0),
+      step('CODE', 1), ev('USAGE', { inputTokens: 1000, outputTokens: 10 }, 50, 'claude'), ev('STEP_FINISHED', { status: 'DONE' }, 61),
+      ev('RUN_STARTED', { resumed: true }, 61 + 2 * H), // back two hours later
+      step('REVIEW', 62 + 2 * H), ev('REVIEW_RESULT', { issues: [] }, 92 + 2 * H), ev('STEP_FINISHED', { status: 'DONE' }, 92 + 2 * H),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 93 + 2 * H),
+    ];
+    expect(runCost(events).ms).toBe(90_000);
+    expect(costLine(runCost(events))).toMatch(/^用时 1 分 30 秒 · /);
+    expect(stepTotal(events)).toBe(90_000);
+  });
+
+  it('a restart in the middle of a step: it counts up to its last sign of work, then again from its resumption', () => {
+    const events = [
+      ev('RUN_STARTED', { resumed: false }, 0),
+      step('CODE', 1),
+      ev('AGENT_TEXT', { text: '开始写…' }, 20, 'claude'),
+      ev('FILE_CHANGED', { path: 'src/main.js' }, 31, 'claude'), // the server stops here
+      ev('RUN_STARTED', { resumed: true }, 3 * H),
+      resume('CODE', 3 * H + 1), ev('STEP_FINISHED', { status: 'DONE' }, 3 * H + 41),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 3 * H + 42),
+    ];
+    expect(runCost(events).ms).toBe(70_000); // 30 s before the restart + 40 s after
+    expect(buildStory(events, { previewBase: null }).entries.map((e) => e.time)).toEqual(['30 秒', '40 秒']);
+    expect(stepTotal(events)).toBe(70_000);
+  });
+
+  it('a lost sandbox: waiting for Docker to come back does not count either', () => {
+    const events = [
+      step('PLAYTEST', 0),
+      ev('TOOL_CALL', {}, 10, 'claude'), // the container dies after this
+      ev('LOG', { message: '沙箱容器意外退出，换一个新容器从当前步骤继续（第 1 次）' }, 11),
+      ev('LOG', { message: '等待 Docker 恢复…（60 秒后重试）' }, 12),
+      ev('LOG', { message: '等待 Docker 恢复…（120 秒后重试）' }, 72),
+      resume('PLAYTEST', 200), ev('PLAYTEST_RESULT', { passed: true, checks: [] }, 220), ev('STEP_FINISHED', { status: 'DONE' }, 220),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED' }, 221),
+    ];
+    expect(runCost(events).ms).toBe(30_000);
+    expect(stepTotal(events)).toBe(30_000);
+  });
+
+  it('a live run still ticks with the clock, also in a step resumed after a restart', () => {
+    const events = [
+      step('CODE', 0), ev('FILE_CHANGED', { path: 'a.js' }, 10, 'claude'),
+      ev('RUN_STARTED', { resumed: true }, H),
+      resume('CODE', H + 1),
+    ];
+    expect(runCost(events, t0 + (H + 6) * 1000).ms).toBe(15_000);
+    expect(runCost(events, t0 + (H + 21) * 1000).ms).toBe(30_000);
+  });
+
+  it('a restore has no steps: it keeps its few seconds from start to finish', () => {
+    const events = [ev('RUN_STARTED', { resumed: false }, 0), ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc' }, 1.5)];
+    expect(runCost(events).ms).toBe(1_500);
+    expect(costLine(runCost(events))).toBe('用时 2 秒');
+    expect(costLine(runCost([ev('RUN_STARTED', {}, 0)], t0 + 400))).toBe('用时 不到 1 秒');
   });
 });
