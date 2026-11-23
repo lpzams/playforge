@@ -76,7 +76,7 @@ function buildBeats(game) {
     // The cost line under the request counts up as the replay goes: time and tokens of the log so far.
     const costSoFar = (e) => StoryLines.costLine(StoryLines.runCost(run.events.slice(0, run.events.indexOf(e) + 1)));
     const first = run.events[0];
-    if (first) push('prompt', { text: run.prompt || game.prompt }, first.ts, typing(run.prompt || game.prompt, TYPE_TEXT * 1.5, 2500));
+    if (first) push('prompt', { text: run.instruction || game.prompt }, first.ts, typing(run.instruction || game.prompt, TYPE_TEXT * 1.5, 2500));
     for (const seg of segs) {
       push('step', seg, seg.start);
       // In a PLAYTEST step Claude speaks twice: first as the AI player (writes the playthrough), then, after the
