@@ -226,3 +226,121 @@ h1, h2, h3 { color: var(--text); font-weight: 400; }
 .entry-text.muted { color: var(--muted); }
 .cost { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
 .cost:empty { display: none; }
+
+/* ---------- layer colours (comparison tags, architecture diagram and timeline) ---------- */
+:root {
+  --c-planner: #d3e3fd; --c-planner-ink: #041e49;
+  --c-claude: #f6e7df; --c-claude-ink: #8a4b2c;
+  --c-codex: #e3e3e3; --c-codex-ink: #1f1f1f;
+  --c-play: #dbeafe; --c-play-ink: #1e3a8a;
+  --c-sandbox: #efeadb; --c-sandbox-ink: #5c4813;
+  --c-egress: #fbe4e2; --c-egress-ink: #8c1d18;
+  --c-events: #ece4f7; --c-events-ink: #4a2a7a;
+  --c-git: #e6f0e7; --c-git-ink: #2f5d36;
+}
+
+/* ---------- single agent vs PlayForge (game page, when the game has a baseline) ---------- */
+.guard-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.duel { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.side { padding: 20px 22px 18px; border-radius: var(--radius-lg); display: flex; flex-direction: column; min-width: 0; }
+.side.before { background: var(--surface); }
+.side.after { background: #e8f0fe; }
+.side-title { font-size: 17px; color: var(--text); }
+.side-sub { margin: 2px 0 14px; font-size: 13.5px; color: var(--muted); }
+.mini-stage { position: relative; aspect-ratio: 3 / 2; border-radius: var(--radius); overflow: hidden; background: #111; }
+.mini-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.mini-stage.cover img { width: 100%; height: 100%; object-fit: contain; display: block; background: #111; }
+.mini-stage .ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 44px; color: rgba(255, 255, 255, .4); }
+.mini-hint { display: block; margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }
+a.mini-hint { color: var(--accent); }
+.metrics { margin: 14px 0 0; display: grid; gap: 0; }
+.metric { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid rgba(11, 87, 208, .1); font-size: 14px; }
+.metric dt { color: var(--muted); }
+.metric dd { margin: 0; color: var(--text); min-width: 0; }
+.metric .bad { color: var(--danger); }
+.metric .good { color: var(--text); }
+.metric-fails { margin: 4px 0 0; padding-left: 18px; display: grid; gap: 3px; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.metric-fails .loc { display: block; font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--muted); margin-top: 1px; }
+.why { margin-top: 24px; max-width: 860px; }
+.why-title { font-size: 17px; margin: 0 0 8px; }
+.why-lead { margin: 14px 0 8px; font-size: 14px; color: var(--text-2); }
+.why-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.why-list li { display: grid; grid-template-columns: 128px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 10px 14px; border-radius: 14px; background: var(--surface); font-size: 14px; }
+.why-text { color: var(--text); min-width: 0; overflow-wrap: anywhere; }
+.why-text .loc { display: block; font: 12px ui-monospace, "Cascadia Code", Consolas, monospace; color: var(--muted); margin-top: 2px; }
+.why-fix { display: block; margin-top: 2px; font-size: 13px; color: var(--success); }
+.layer-tag { justify-self: start; padding: 2px 10px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; }
+.layer-tag.review { background: var(--c-codex); color: var(--c-codex-ink); }
+.layer-tag.probe { background: var(--c-play); color: var(--c-play-ink); }
+.layer-tag.ai { background: var(--c-planner); color: var(--c-planner-ink); }
+.fine-print { margin: 16px 0 0; font-size: 12.5px; color: var(--muted); max-width: 860px; }
+.story-actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .duel { grid-template-columns: 1fr; }
+  .guard-head { flex-direction: column; gap: 0; margin-bottom: 4px; }
+  .guard-head .pill { margin-bottom: 16px; }
+  .why-list li { grid-template-columns: 1fr; gap: 6px; }
+}
+
+/* ---------- architecture page ---------- */
+.arch-layout { max-width: 1000px; margin: 0 auto; padding: 8px 24px 64px; }
+.arch-head h1 { font-size: 32px; line-height: 1.25; margin: 16px 0 6px; letter-spacing: -.3px; }
+.arch-head .story-sub { margin-bottom: 0; }
+.arch-head .game-prompt { margin-top: 14px; }
+.arch-layout h2 { font-size: 20px; margin: 0 0 4px; }
+.arch-baseline { margin-top: 24px; padding: 18px 22px; border-radius: var(--radius-lg); background: #e8f0fe; font-size: 14.5px; color: var(--text); }
+.arch-baseline-title { font-size: 13px; color: var(--accent); font-weight: 500; }
+.arch-baseline p { margin: 4px 0 6px; }
+.arch-baseline a { font-size: 14px; }
+.arch-diagram { margin-top: 36px; }
+.arch-figure { margin: 0; padding: 4px 0 12px; background: var(--bg); }
+.arch-svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+.arch-svg .edge { stroke: #c4c7c5; stroke-width: 1.5; }
+.arch-svg .part { transition: opacity .15s; }
+.arch-svg .part rect { stroke: transparent; stroke-width: 2; transition: stroke .15s; }
+.arch-svg .part-title { font-size: 16px; font-weight: 500; }
+.arch-svg .part-sub { font-size: 13px; opacity: .8; }
+.arch-svg .frame-title { font-size: 14px; fill: var(--muted); }
+.arch-svg .frame rect { fill: #f8fafd; stroke: var(--line); stroke-width: 1; }
+.arch-svg .outside rect { fill: #fff; stroke: #c4c7c5; stroke-width: 1; stroke-dasharray: 5 4; }
+.arch-svg .outside text { fill: var(--muted); }
+.arch-svg.focus .part:not(.on) { opacity: .28; }
+.arch-svg.focus .part.frame:not(.on) { opacity: .55; }
+.arch-svg .part.on:not(.frame):not(.outside) rect { stroke: currentColor; }
+.arch-svg .frame.on rect { stroke: #8e918f; }
+.c-planner { color: var(--c-planner-ink); } .c-planner rect { fill: var(--c-planner); } .c-planner text { fill: var(--c-planner-ink); }
+.c-claude { color: var(--c-claude-ink); } .c-claude rect { fill: var(--c-claude); } .c-claude text { fill: var(--c-claude-ink); }
+.c-codex { color: var(--c-codex-ink); } .c-codex rect { fill: var(--c-codex); } .c-codex text { fill: var(--c-codex-ink); }
+.c-play { color: var(--c-play-ink); } .c-play rect { fill: var(--c-play); } .c-play text { fill: var(--c-play-ink); }
+.c-sandbox { color: var(--c-sandbox-ink); } .c-sandbox rect { fill: var(--c-sandbox); } .c-sandbox text { fill: var(--c-sandbox-ink); }
+.c-egress { color: var(--c-egress-ink); } .c-egress rect { fill: var(--c-egress); } .c-egress text { fill: var(--c-egress-ink); }
+.c-events { color: var(--c-events-ink); } .c-events rect { fill: var(--c-events); } .c-events text { fill: var(--c-events-ink); }
+.c-git { color: var(--c-git-ink); } .c-git rect { fill: var(--c-git); } .c-git text { fill: var(--c-git-ink); }
+.arch-timeline { margin-top: 28px; }
+.run-head { margin: 20px 0 10px; }
+.run-head h3 { font-size: 16px; margin: 0; }
+.run-req { margin: 2px 0 0; font-size: 14px; color: var(--text-2); }
+.tl { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.tl-row { display: grid; grid-template-columns: 84px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 10px 14px; border-radius: 14px; background: var(--surface); cursor: pointer; outline: none; transition: background .15s; }
+.tl-row:hover, .tl-row:focus-visible, .tl-row.on { background: var(--surface-hi); box-shadow: inset 0 0 0 1.5px #a8c7fa; }
+.tl-tag { justify-self: start; padding: 2px 10px; border-radius: 999px; font-size: 12.5px; white-space: nowrap; }
+.tl-text { margin: 0; font-size: 14px; color: var(--text); overflow-wrap: anywhere; }
+.tl-row.bad .tl-text { color: var(--danger); }
+.tl-parts { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+.l-write .tl-tag, .l-fix .tl-tag { background: var(--c-claude); color: var(--c-claude-ink); }
+.l-review .tl-tag { background: var(--c-codex); color: var(--c-codex-ink); }
+.l-playtest .tl-tag { background: var(--c-play); color: var(--c-play-ink); }
+.l-commit .tl-tag { background: var(--c-git); color: var(--c-git-ink); }
+.l-egress .tl-tag { background: var(--c-egress); color: var(--c-egress-ink); }
+.l-events .tl-tag, .l-planner .tl-tag { background: var(--c-events); color: var(--c-events-ink); }
+@media (min-width: 761px) and (min-height: 700px) {
+  /* Keep the diagram in view while hovering the timeline rows below it. */
+  .arch-figure { position: sticky; top: 64px; z-index: 4; }
+  .arch-svg.wide { max-height: 44vh; }
+}
+@media (max-width: 760px) {
+  .arch-layout { padding: 4px 16px 48px; }
+  .arch-head h1 { font-size: 26px; }
+  .arch-svg.tall { max-width: 440px; }
+  .tl-row { grid-template-columns: 1fr; gap: 4px; }
+}

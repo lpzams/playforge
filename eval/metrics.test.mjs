@@ -1,7 +1,7 @@
 // Run: node --test eval/metrics.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summarizeRun, aggregate, failureReason, renderMarkdown, outage, finishedNow } from './metrics.mjs';
+import { summarizeRun, aggregate, failureReason, renderMarkdown, outage, finishedNow, pipelineArg, createProjectBody } from './metrics.mjs';
 
 const T0 = Date.parse('2026-11-21T10:00:00Z');
 const at = (s) => new Date(T0 + s * 1000).toISOString();
@@ -132,4 +132,21 @@ test('only runs that finish during this invocation feed the outage check', () =>
   assert.equal(finishedNow(null, started), false);
   assert.equal(finishedNow(null, null), false);
   assert.equal(finishedNow(null, { run: { status: 'FAILED' } }), false);
+});
+
+test('--pipeline single makes the projects single-agent control groups; the default sends nothing', () => {
+  assert.equal(pipelineArg(undefined), null);
+  assert.equal(pipelineArg('full'), null);
+  assert.equal(pipelineArg('single'), 'SINGLE');
+  assert.equal(pipelineArg('SINGLE'), 'SINGLE');
+  assert.throws(() => pipelineArg('solo'), /--pipeline/);
+  assert.throws(() => pipelineArg(true), /--pipeline/); // flag given without a value
+  assert.deepEqual(createProjectBody('贪吃蛇', null), { prompt: '贪吃蛇' });
+  assert.deepEqual(createProjectBody('贪吃蛇', 'SINGLE'), { prompt: '贪吃蛇', pipeline: 'SINGLE' });
+});
+
+test('a control-group report says so in its title', () => {
+  const agg = aggregate([]);
+  assert.match(renderMarkdown(agg, { date: '2026-11-23', label: 'solo', pipeline: 'SINGLE' }).split('\n')[0], /单 Agent 对照/);
+  assert.doesNotMatch(renderMarkdown(agg, { date: '2026-11-23', label: 'full' }), /单 Agent 对照/);
 });

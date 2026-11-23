@@ -34,7 +34,10 @@ const status = computed(() => {
       <span v-else class="ph">{{ name.slice(0, 1) }}</span>
     </div>
     <div class="body">
-      <div class="title">{{ name }}</div>
+      <div class="title">
+        <span class="title-text">{{ name }}</span>
+        <span v-if="project.pipeline === 'SINGLE'" class="single-tag" data-test="single-tag">单 Agent 对照</span>
+      </div>
       <p class="desc">{{ project.prompt }}</p>
       <div class="meta">
         <span :class="status.cls">{{ status.text }}</span>
@@ -51,7 +54,9 @@ const status = computed(() => {
 .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; background: #111; }
 .ph { position: absolute; inset: 0; display: grid; place-items: center; font-size: 44px; color: rgba(31, 31, 31, .32); }
 .body { padding: 0 6px; }
-.title { font-size: 18px; color: var(--text); margin-bottom: 6px; }
+.title { display: flex; align-items: center; gap: 8px; font-size: 18px; color: var(--text); margin-bottom: 6px; }
+.title-text { min-width: 0; }
+.single-tag { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--bg); color: var(--text-2); font-size: 12px; line-height: 1.4; }
 .desc { margin: 0 0 10px; font-size: 14px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .meta { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; color: var(--muted); }
 .live { color: var(--accent); }

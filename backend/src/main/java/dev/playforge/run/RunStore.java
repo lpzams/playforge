@@ -50,7 +50,12 @@ public class RunStore {
     }
 
     public Run createRun(String projectId, String instruction, Markup markup) {
+        return createRun(projectId, instruction, markup, Pipeline.FULL);
+    }
+
+    public Run createRun(String projectId, String instruction, Markup markup, Pipeline pipeline) {
         Run r = new Run();
+        r.setPipeline(Pipeline.orDefault(pipeline));
         r.setMarkup(markup == null ? null : markup.toJson());
         r.setProjectId(projectId);
         r.setInstruction(instruction);

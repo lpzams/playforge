@@ -37,7 +37,7 @@ export function runView(overrides: Partial<RunView> & Pick<RunView, 'id' | 'proj
   return {
     instruction: '躲陨石', status: 'SUCCEEDED', error: null, baseCommit: null, resultCommit: null,
     createdAt: '2026-11-15T00:00:00Z', startedAt: null, finishedAt: null, steps: [],
-    kind: 'GENERATE', restoredFrom: null, restorable: false,
+    kind: 'GENERATE', restoredFrom: null, restorable: false, pipeline: 'FULL',
     ...overrides,
   };
 }

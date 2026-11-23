@@ -53,7 +53,25 @@ const FAIL_TEXT: Record<string, string> = {
   restart: '重新开始后，游戏没有回到初始状态', not_blank: '游戏画面是一片空白', load: '游戏页面打不开',
   no_errors: '运行时有报错', probe: '游戏没有接入测试探针', build: '代码构建失败',
 };
-const SCORE_NAMES: Record<string, string> = { fit: '契合度', difficulty: '难度', visuals: '画面', feedback: '反馈感' };
+/** A single-agent run's playtest: same checks, but nothing acts on them. */
+export const REPORT_ONLY = '仅记录，不触发修复';
+/** A single-agent run's review: the same Codex review as the full pipeline's first round, recorded, never fixed. */
+export const AUDIT_ACTOR = 'Codex 审计（仅记录，不修复）';
+const AUDIT_FAILED_LOG = '审计审查失败：';
+
+type Issue = { severity: string; file: string | null; line: number | null; message: string };
+
+const quotesOf = (issues: Issue[]): Quote[] => issues.map((x) => ({
+  loc: x.file ? (x.line != null ? `${x.file}:${x.line}` : x.file) : null, text: x.message,
+}));
+
+/** The audit's verdict line; its issues are quoted like a review's. */
+function auditLine(issues: Issue[]) {
+  const blockers = issues.filter((x) => x.severity === 'BLOCKER').length;
+  if (!issues.length) return '审计没有发现问题。';
+  return blockers ? `指出 ${blockers} 个必须修改的问题，没有修复：` : `提了 ${issues.length} 条改进建议，没有修改：`;
+}
+const SCORE_NAMES: Record<string, string> ={ fit: '契合度', difficulty: '难度', visuals: '画面', feedback: '反馈感' };
 
 export const duration = (ms: number) =>
   ms < 1000 ? '不到 1 秒' : ms < 60_000 ? `${Math.round(ms / 1000)} 秒` : `${Math.floor(ms / 60_000)} 分 ${Math.round((ms % 60_000) / 1000)} 秒`;
@@ -82,8 +100,16 @@ function segmentsOf(events: RunEvent[]): Segment[] {
     } else if (out.length) {
       out[out.length - 1].events.push(e);
     }
+    // Anything later (an audit added after the fact) belongs to no step.
+    if (e.type === 'RUN_FINISHED') break;
   }
   return out;
+}
+
+/** Events appended after the run finished (an audit done later); none while it runs. */
+function afterFinish(events: RunEvent[]): RunEvent[] {
+  const i = events.findIndex((e) => e.type === 'RUN_FINISHED');
+  return i < 0 ? [] : events.slice(i + 1);
 }
 
 /** The step was cut off (restart or lost sandbox) and resumed: the next segment is the same step starting again. */
@@ -117,9 +143,11 @@ const arr =<T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param previewBase where the latest build is served ("/preview/<id>/"), for the AI player's screenshots;
  *                    null for older versions, whose screenshots were replaced by the latest build's
  * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
+ * @param opts.single a single-agent (control group) run: no review or fix, the playtest only records. The
+ *                    PLAYTEST_RESULT event's reportOnly flag says the same for replays without the run.
  */
 export function buildStory(
-  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null },
+  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean },
 ): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
@@ -142,7 +170,11 @@ export function buildStory(
   const lastPlaytest = segs.map((x) => x.type).lastIndexOf('PLAYTEST');
 
   segs.forEach((seg, i) => {
-    const [actor, cls, mono, doing] = ACTORS[seg.type] ?? [seg.type, '', '·', '进行中…'];
+    // A single-agent run's review is an audit (the event's flag says so in replays without the run at hand).
+    const audit = seg.type === 'REVIEW'
+      && (opts.single === true || seg.events.some((e) => e.type === 'REVIEW_RESULT' && e.payload.audit === true));
+    const [actor, cls, mono, doing] = audit ? [AUDIT_ACTOR, 'codex', 'X', '正在审计代码…']
+      : ACTORS[seg.type] ?? [seg.type, '', '·', '进行中…'];
     const failedStep = seg.events.find((e) => e.type === 'STEP_FINISHED' && e.payload.status === 'FAILED');
     const stepDone = seg.events.some((e) => e.type === 'STEP_FINISHED');
     const end = segmentEnd(segs, i, finishedEvent);
@@ -158,7 +190,7 @@ export function buildStory(
     };
     const say = (s: string) => entry.lines.push(s);
 
-    if (seg.type === 'REVIEW') reviews++;
+    if (seg.type === 'REVIEW' && !audit) reviews++;
     if (seg.type === 'CODE' || seg.type === 'FIX') {
       for (const e of seg.events) if (e.type === 'AGENT_TEXT' && e.source === 'claude') note = String(e.payload.text ?? '');
     }
@@ -167,7 +199,8 @@ export function buildStory(
       say('被取消，没有完成。');
     } else if (failedStep) {
       entry.bad = true;
-      say(`这一步失败了：${String(failedStep.payload.error ?? '')}`);
+      say(audit ? `审计没有完成（不影响交付）：${String(failedStep.payload.error ?? '')}`
+        : `这一步失败了：${String(failedStep.payload.error ?? '')}`);
     } else if (interrupted) {
       say('中断后从这里重新开始。');
     } else if (running && !hasResult) {
@@ -180,13 +213,12 @@ export function buildStory(
       say(seg.trigger === 'PLAYTEST' ? '按试玩报告修复了问题。' : '按审查意见修改了代码。');
     } else if (seg.type === 'REVIEW') {
       const result = seg.events.find((e) => e.type === 'REVIEW_RESULT');
-      const issues = arr<{ severity: string; file: string | null; line: number | null; message: string }>(result?.payload.issues);
+      const issues = arr<Issue>(result?.payload.issues);
       const blockers = issues.filter((x) => x.severity === 'BLOCKER');
-      if (!issues.length) say(reviews > 1 ? '复查了修改，没有再发现问题。' : '审查通过，没有发现问题。');
+      if (audit) say(auditLine(issues));
+      else if (!issues.length) say(reviews > 1 ? '复查了修改，没有再发现问题。' : '审查通过，没有发现问题。');
       else say(blockers.length ? `指出 ${blockers.length} 个必须修改的问题：` : `提了 ${issues.length} 条改进建议：`);
-      entry.quotes = issues.map((x) => ({
-        loc: x.file ? (x.line != null ? `${x.file}:${x.line}` : x.file) : null, text: x.message,
-      }));
+      entry.quotes = quotesOf(issues);
     } else if (seg.type === 'PLAYTEST') {
       const result = seg.events.find((e) => e.type === 'PLAYTEST_RESULT')?.payload;
       const checks = arr<Check>(result?.checks);
@@ -199,6 +231,8 @@ export function buildStory(
         say(`在浏览器里试玩了一遍，${checks.length} 项硬性检查全部通过。`);
         entry.checks = checks.map((c) => checkName(c.name)).join(' · ');
       }
+      // In the header, beside the duration, so the failure line keeps leading into its list.
+      if (opts.single || result?.reportOnly === true) entry.time = [entry.time, REPORT_ONLY].filter(Boolean).join(' · ');
       entry.ai = aiBlock(result?.aiPlay as Record<string, unknown> | undefined, i === lastPlaytest ? opts.previewBase : null);
       if (entry.ai?.bad) entry.bad = true;
     } else if (seg.type === 'COMMIT') {
@@ -217,9 +251,31 @@ export function buildStory(
     }
   });
 
+  const later = laterAudit(afterFinish(events));
+  if (later) entries.push(later);
+
   const raw = (finishedEvent?.payload.reason as string | null | undefined) ?? null;
   const reason = finished === 'CANCELLED' ? '你取消了这一版，游戏保持上一版不变。' : raw;
   return { entries, note, finished, reason };
+}
+
+/**
+ * The audit of a finished run, done after the fact: its latest result, else its latest failure; null when the
+ * run was never audited afterwards.
+ */
+function laterAudit(after: RunEvent[]): Entry | null {
+  const base = { key: 'audit', actor: AUDIT_ACTOR, cls: 'codex', mono: 'X', running: false, time: '事后补做',
+    quotes: [] as Quote[], failures: [], checks: '', ai: null, hints: [], blocked: '' };
+  const result = after.filter((e) => e.type === 'REVIEW_RESULT' && e.payload.audit === true).pop();
+  if (result) {
+    const issues = arr<Issue>(result.payload.issues);
+    return { ...base, lines: [auditLine(issues)], quotes: quotesOf(issues) };
+  }
+  const failure = after.filter((e) => e.type === 'LOG' && String(e.payload.message ?? '').startsWith(AUDIT_FAILED_LOG)).pop();
+  if (failure) {
+    return { ...base, bad: true, lines: [`审计没有完成：${String(failure.payload.message).slice(AUDIT_FAILED_LOG.length)}`] };
+  }
+  return null;
 }
 
 /** "拦截了 3 次外联：evil.com、x.io:8080" for the step's NETWORK_BLOCKED events. */
