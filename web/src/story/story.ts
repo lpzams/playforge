@@ -86,7 +86,31 @@ function segmentsOf(events: RunEvent[]): Segment[] {
   return out;
 }
 
-const arr = <T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
+/** The step was cut off (restart or lost sandbox) and resumed: the next segment is the same step starting again. */
+const interruptedAt = (segs: Segment[], i: number) =>
+  i + 1 < segs.length && segs[i + 1].resume && !segs[i].events.some((e) => e.type === 'STEP_FINISHED');
+
+// Not work of the step: the server coming back up, and notes about replacing the sandbox / waiting for Docker.
+const IDLE_EVENTS = new Set(['RUN_STARTED', 'LOG']);
+
+/**
+ * When the step stopped working (ms), or null while it is still running. A finished step ends at its
+ * STEP_FINISHED; an interrupted one at its last sign of work, so the downtime before its resumption is
+ * left out; otherwise at the next step's start or at the run's end.
+ */
+function segmentEnd(segs: Segment[], i: number, finishedEvent: RunEvent | undefined): number | null {
+  const seg = segs[i];
+  const stepFinished = seg.events.find((e) => e.type === 'STEP_FINISHED');
+  if (stepFinished) return Date.parse(stepFinished.ts);
+  if (interruptedAt(segs, i)) {
+    const work = seg.events.filter((e) => !IDLE_EVENTS.has(e.type));
+    return work.length ? Date.parse(work[work.length - 1].ts) : seg.start;
+  }
+  if (i + 1 < segs.length) return segs[i + 1].start;
+  return finishedEvent ? Date.parse(finishedEvent.ts) : null;
+}
+
+const arr =<T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
 
 /**
  * @param opts.followUp   a version after the first: Claude changes existing code instead of writing a first version
@@ -121,17 +145,15 @@ export function buildStory(
     const [actor, cls, mono, doing] = ACTORS[seg.type] ?? [seg.type, '', '·', '进行中…'];
     const failedStep = seg.events.find((e) => e.type === 'STEP_FINISHED' && e.payload.status === 'FAILED');
     const stepDone = seg.events.some((e) => e.type === 'STEP_FINISHED');
-    const running = i === segs.length - 1 && !finished && !stepDone;
+    const end = segmentEnd(segs, i, finishedEvent);
+    const running = end == null;
     const cutShort = (i === segs.length - 1 && finished === 'CANCELLED' && !stepDone)
       || failedStep?.payload.error === 'cancelled';
     // A playtest reports before its step ends (the judge is still looking): show results as soon as they exist.
     const hasResult = seg.events.some((e) => e.type === 'REVIEW_RESULT' || e.type === 'PLAYTEST_RESULT');
-    // The step was cut off by a restart and resumed: the next segment is the same step starting again.
-    const interrupted = i + 1 < segs.length && segs[i + 1].resume && !stepDone;
-    const end = i + 1 < segs.length ? segs[i + 1].start
-      : Date.parse((finishedEvent ?? seg.events[seg.events.length - 1] ?? { ts: new Date(seg.start).toISOString() }).ts);
+    const interrupted = interruptedAt(segs, i);
     const entry: Entry = {
-      key: `${i}`, actor, cls, mono, running, time: running ? '' : duration(Math.max(0, end - seg.start)),
+      key: `${i}`, actor, cls, mono, running, time: end == null ? '' : duration(Math.max(0, end - seg.start)),
       lines: [], quotes: [], failures: [], checks: '', ai: null, hints: [], blocked: blockedLine(seg.events),
     };
     const say = (s: string) => entry.lines.push(s);
@@ -252,7 +274,11 @@ export const adviceFor = (kind: FailureKind) => ADVICE[kind];
 // ---------- cost: time and tokens ----------
 
 export interface EngineUsage { source: string; label: string; inputTokens: number; outputTokens: number }
-/** ms: from the first event to RUN_FINISHED (or to now while running); null without events. */
+/**
+ * ms: the steps' working time summed, as the story tells them (a running step counts up to now), so the
+ * downtime of a restart or a lost sandbox is left out. A run without steps (a restore) counts from its first
+ * event to RUN_FINISHED or now. null without events.
+ */
 export interface RunCost { ms: number | null; engines: EngineUsage[] }
 
 const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex' };
@@ -260,9 +286,12 @@ const ENGINE_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex'
 /** Time spent and tokens used per engine (summed USAGE events), from a run's event log. */
 export function runCost(events: RunEvent[], now = Date.now()): RunCost {
   if (!events.length) return { ms: null, engines: [] };
-  const start = Date.parse(events[0].ts);
   const finished = events.find((e) => e.type === 'RUN_FINISHED');
-  const end = finished ? Date.parse(finished.ts) : Math.max(now, Date.parse(events[events.length - 1].ts));
+  const live = () => Math.max(now, Date.parse(events[events.length - 1].ts));
+  const segs = segmentsOf(events);
+  const ms = segs.length
+    ? segs.reduce((sum, seg, i) => sum + Math.max(0, (segmentEnd(segs, i, finished) ?? live()) - seg.start), 0)
+    : Math.max(0, (finished ? Date.parse(finished.ts) : live()) - Date.parse(events[0].ts));
   const bySource = new Map<string, EngineUsage>();
   for (const e of events) {
     if (e.type !== 'USAGE') continue;
@@ -273,7 +302,7 @@ export function runCost(events: RunEvent[], now = Date.now()): RunCost {
   }
   const rank = (s: string) => { const i = Object.keys(ENGINE_LABELS).indexOf(s); return i < 0 ? 99 : i; };
   const engines = [...bySource.values()].sort((a, b) => rank(a.source) - rank(b.source));
-  return { ms: Math.max(0, end - start), engines };
+  return { ms, engines };
 }
 
 const oneDecimal = (n: number) => String(Math.round(n * 10) / 10);
