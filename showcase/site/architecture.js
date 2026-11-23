@@ -176,7 +176,7 @@ async function main() {
   document.title = `它是怎么做到的 · ${shortTitle(game.title)} · PlayForge`;
   if (!isBaseline) document.getElementById('back').href = gameUrl(game);
   document.getElementById('arch-sub').textContent = isBaseline
-    ? `${shortTitle(game.title)}（单 Agent 对照组）：只有写代码和只记录的试玩，没有审查和修复循环。`
+    ? `${shortTitle(game.title)}（单 Agent 对照组）：只有写代码和只记录的试玩，没有修复循环${Compare.metrics(game.runs[0]).audit ? '；交付的代码用 Codex 审计一遍，只报告不修复' : '，也没有审查'}。`
     : `${shortTitle(game.title)}：从一句话到能玩，每一层做了什么。`;
   document.getElementById('arch-prompt').textContent = game.prompt;
 
@@ -184,7 +184,7 @@ async function main() {
   if (baseline) {
     const box = document.getElementById('arch-baseline');
     box.replaceChildren(
-      el('div', { class: 'arch-baseline-title' }, '对照实验'),
+      el('div', { class: 'arch-baseline-title' }, Compare.metrics(baseline.runs[0]).audit ? '对照实验 · 两边用同一个 Codex 审查标准' : '对照实验'),
       el('p', {}, Compare.summary(baseline.runs[0], game.runs[0])),
       el('a', { href: `${gameUrl(game)}#guard` }, '看两边并排对照'));
     box.hidden = false;
