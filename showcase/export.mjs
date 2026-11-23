@@ -36,23 +36,32 @@ async function getJson(url) {
   return res.json();
 }
 
-/** Reads a finished run's SSE stream: the server replays the whole history, then RUN_FINISHED closes it. */
+/**
+ * Reads a finished run's SSE stream: the server replays the whole history (which can go on after RUN_FINISHED, e.g.
+ * an audit added later), then sends a closing "end" message.
+ */
 async function runEvents(runId) {
   const res = await fetch(`${api}/api/runs/${runId}/events`, { headers: { Accept: 'text/event-stream' } });
   if (!res.ok) throw new Error(`events of run ${runId} -> HTTP ${res.status}`);
   const events = [];
   const decoder = new TextDecoder();
   let buffer = '';
+  let name = '';
   for await (const chunk of res.body) {
     buffer += decoder.decode(chunk, { stream: true });
     let idx;
     while ((idx = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, idx).replace(/\r$/, '');
       buffer = buffer.slice(idx + 1);
+      if (line === '') { name = ''; continue; }
+      if (line.startsWith('event:')) {
+        name = line.slice(6).trim();
+        if (name === 'end') return events; // leaving the loop cancels the stream
+        continue;
+      }
       if (!line.startsWith('data:')) continue;
       const e = JSON.parse(line.slice(5));
       events.push({ seq: e.seq, ts: e.ts, type: e.type, source: e.source, payload: e.payload });
-      if (e.type === 'RUN_FINISHED') return events;
     }
   }
   return events;
