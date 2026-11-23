@@ -47,8 +47,23 @@ class CodexCliEngineTest {
         String prompt = "审查\"游戏\"\n$HOME";
         run(sandbox, prompt);
         assertThat(sandbox.stdins).containsExactly(prompt);
-        assertThat(sandbox.cmds.getFirst()).containsExactly("codex", "exec", "--json", "--sandbox", "danger-full-access",
-                "--skip-git-repo-check", "-");
+        List<String> cmd = sandbox.cmds.getFirst();
+        assertThat(cmd).startsWith("codex", "exec", "--json", "--sandbox", "danger-full-access", "--skip-git-repo-check");
+        assertThat(cmd.getLast()).isEqualTo("-");
+    }
+
+    @Test
+    void disablesPluginSyncAndUnneededTools() {
+        // Each feature must be switched off with its own "--disable <name>" pair.
+        List<String> disabled = new ArrayList<>();
+        List<String> cmd = CodexCliEngine.COMMAND;
+        for (int i = 0; i < cmd.size() - 1; i++) {
+            if (cmd.get(i).equals("--disable")) disabled.add(cmd.get(i + 1));
+        }
+        assertThat(disabled).contains("plugins", "remote_plugin", "plugin_discovery_prefetch", "plugin_sharing", "apps",
+                "browser_use", "browser_use_external", "in_app_browser", "computer_use", "skill_mcp_dependency_install");
+        assertThat(String.join(" ", cmd)).contains("-c analytics.enabled=false");
+        assertThat(cmd).noneMatch(a -> a.contains("\""));
     }
 
     @Test
