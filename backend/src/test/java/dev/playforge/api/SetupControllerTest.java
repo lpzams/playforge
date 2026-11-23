@@ -43,18 +43,20 @@ class SetupControllerTest {
     }
 
     @Test
-    void theReportIsCachedUnlessFreshIsAsked() throws Exception {
+    void onlyPassingReportsAreCachedAndFreshBypassesTheCache() throws Exception {
         mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(false));
         java.nio.file.Path web = props.webDir();
         java.nio.file.Files.createDirectories(web);
         java.nio.file.Path index = web.resolve("index.html");
         java.nio.file.Files.writeString(index, "<html></html>");
         try {
-            mvc.perform(get("/api/setup")).andExpect(jsonPath("$.checks[1].ok").value(false)); // cached
-            mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(true));
-        } finally {
+            // The failure was not cached: the fix shows at once, and this passing report is cached.
+            mvc.perform(get("/api/setup")).andExpect(jsonPath("$.checks[1].ok").value(true));
             java.nio.file.Files.delete(index);
+            mvc.perform(get("/api/setup")).andExpect(jsonPath("$.checks[1].ok").value(true)); // cached pass
             mvc.perform(get("/api/setup").param("fresh", "1")).andExpect(jsonPath("$.checks[1].ok").value(false));
+        } finally {
+            java.nio.file.Files.deleteIfExists(index);
         }
     }
 }
