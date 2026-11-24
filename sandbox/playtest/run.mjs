@@ -15,6 +15,8 @@ const STEP_MS = 5_000;
 const HOLD_MS = 400;
 const BLANK_STDDEV = 2;
 const SAMPLE_MS = 100;
+/** Longest wait for the player to stop gliding before an action's baseline (see settlePlayers). */
+const SETTLE_MS = 1_500;
 const LIFECYCLE_ACTIONS = /^(start|restart|reset|retry|pause|resume|unpause|menu|begin|play[\s_-]?again)$/i;
 const MOUNT = '/game/';
 // Same isolation the backend's /preview endpoint applies (PreviewController.PREVIEW_CSP), so that
@@ -276,6 +278,22 @@ async function main() {
       }
       return out;
     };
+    /**
+     * Waits (up to SETTLE_MS) until no player entity has moved for two samples in a row. Only players: other things
+     * may move forever on their own (that is what the baseline is for). No player entities: returns at once.
+     */
+    const settlePlayers = async () => {
+      let prev = await getState();
+      let still = 0;
+      const end = Date.now() + SETTLE_MS;
+      while (still < 2 && Date.now() < end) {
+        await sleep(SAMPLE_MS);
+        const cur = await getState();
+        still = changedIds(prev, cur, true).size === 0 ? still + 1 : 0;
+        prev = cur;
+      }
+    };
+
     const hold = async (keys) => {
       for (const k of keys) await withTimeout(page.keyboard.down(k), STEP_MS, `key ${k}`);
       await sleep(HOLD_MS);
@@ -297,6 +315,10 @@ async function main() {
         await withTimeout(page.evaluate(() => window.__GAME_PROBE__.start()), STEP_MS, 'start');
         await sleep(SAMPLE_MS);
       }
+      // Let the player come to rest first: with acceleration and friction it glides on after the previous key is
+      // released, and a baseline that sees the end of that glide counts the player as "moving anyway" — then the
+      // next key's real move (or a shot's recoil) is not news. A generated twin-stick roguelike failed this way.
+      await settlePlayers();
       // Baseline: what changes over the same time WITHOUT input (falling rocks, drifting clouds...), observed in two
       // windows so that things turning on their own (a bouncing ball, a jump arcing down) are known too.
       const base0 = await getState();

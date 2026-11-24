@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+<head><meta charset="UTF-8"><title>inertia</title></head>
+<body style="margin:0;background:#111">
+<canvas id="c" width="320" height="200"></canvas>
+<script>
+  // Top-down movement with acceleration and friction, like a twin-stick shooter: after a key is released the player
+  // glides to a stop over about 0.4 s (a generated roguelike moved like this). Nothing else moves. Every direction
+  // works, and each move starts from rest only if the harness waits for the glide to end.
+  const c = document.getElementById('c'), g = c.getContext('2d');
+  const s = { status: 'ready', x: 160, y: 100, vx: 0, vy: 0, cool: 0, bullets: [], seq: 0 };
+  const held = new Set();
+  addEventListener('keydown', (e) => { held.add(e.code); if (s.status === 'ready' && e.code === 'Space') s.status = 'playing'; });
+  addEventListener('keyup', (e) => held.delete(e.code));
+  const ACCEL = 4000, FRICTION = 14, MAX = 240;
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05); last = now;
+    if (s.status === 'playing') {
+      const ix = (held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0);
+      const iy = (held.has('KeyS') ? 1 : 0) - (held.has('KeyW') ? 1 : 0);
+      s.vx += ix * ACCEL * dt; s.vy += iy * ACCEL * dt;
+      const k = Math.exp(-FRICTION * dt); s.vx *= k; s.vy *= k; // slow glide out
+      const sp = Math.hypot(s.vx, s.vy); if (sp > MAX) { s.vx *= MAX / sp; s.vy *= MAX / sp; }
+      if (Math.hypot(s.vx, s.vy) < 2) { s.vx = 0; s.vy = 0; }
+      // arrows shoot: a bullet every 0.25 s and a small recoil the other way
+      const fx = (held.has('ArrowRight') ? 1 : 0) - (held.has('ArrowLeft') ? 1 : 0);
+      const fy = (held.has('ArrowDown') ? 1 : 0) - (held.has('ArrowUp') ? 1 : 0);
+      s.cool -= dt;
+      if ((fx || fy) && s.cool <= 0) {
+        s.cool = 0.25;
+        s.bullets.push({ id: ++s.seq, x: s.x, y: s.y, vx: fx * 300, vy: fy * 300 });
+        s.vx -= fx * 30; s.vy -= fy * 30;
+      }
+      for (const b of s.bullets) { b.x += b.vx * dt; b.y += b.vy * dt; }
+      s.bullets = s.bullets.filter((b) => b.x > 0 && b.x < 320 && b.y > 0 && b.y < 200);
+      // wrap so the walk never ends against a wall
+      s.x = (s.x + s.vx * dt + 320) % 320; s.y = (s.y + s.vy * dt + 200) % 200;
+    }
+    g.fillStyle = '#203040'; g.fillRect(0, 0, 320, 200);
+    g.fillStyle = '#88ffcc'; g.fillRect(s.x - 8, s.y - 8, 16, 16);
+    g.fillStyle = '#ffcc33'; for (const b of s.bullets) g.fillRect(b.x - 2, b.y - 2, 4, 4);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__GAME_PROBE__ = {
+    version: 1,
+    getState: () => ({ status: s.status, score: 0, entities: [
+      { id: 'hero', type: 'player', x: Math.round(s.x), y: Math.round(s.y) },
+      ...s.bullets.map((b) => ({ id: 'b' + b.id, type: 'bullet', x: Math.round(b.x), y: Math.round(b.y) })),
+    ] }),
+    actions: [
+      { name: 'move-up', keys: ['KeyW'] }, { name: 'move-left', keys: ['KeyA'] },
+      { name: 'move-down', keys: ['KeyS'] }, { name: 'move-right', keys: ['KeyD'] },
+      { name: 'shoot-up', keys: ['ArrowUp'] }, { name: 'shoot-down', keys: ['ArrowDown'] },
+      { name: 'shoot-left', keys: ['ArrowLeft'] }, { name: 'shoot-right', keys: ['ArrowRight'] },
+    ],
+    events: [],
+    start() { if (s.status === 'ready') s.status = 'playing'; },
+    restart() { s.status = 'ready'; s.x = 160; s.y = 100; s.vx = 0; s.vy = 0; s.bullets = []; },
+  };
+</script>
+</body>
+</html>
