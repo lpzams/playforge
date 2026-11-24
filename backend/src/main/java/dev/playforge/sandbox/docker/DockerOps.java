@@ -22,6 +22,16 @@ public interface DockerOps {
     /** True when the image exists locally ({@code docker image inspect}). */
     boolean imageExists(String image);
 
+    /** Id of the image the tag points to now; null when unknown. */
+    default String imageId(String image) {
+        return null;
+    }
+
+    /** Id of the image a container was created from; null when unknown. */
+    default String containerImageId(String containerId) {
+        return null;
+    }
+
     /** Starts a detached container and returns its id. */
     String runDetached(DockerRunSpec spec);
 

@@ -101,7 +101,15 @@ public class ContainerPool {
                 }
             }
             // Warm containers die with Docker Desktop restarts; never hand out a dead one.
-            if (ops.healthy(id)) {
+            boolean alive = ops.healthy(id);
+            // Nor one of an outdated image: the image may have been rebuilt (a fixed playtest harness, say) while
+            // this container sat warm, and the run would silently use the old tools.
+            if (alive && outdated(id)) {
+                log.info("idle sandbox container {} is from an outdated image; replacing it", id);
+                discard(id);
+                continue;
+            }
+            if (alive) {
                 background.submit(this::replenish);
                 return id;
             }
@@ -180,6 +188,14 @@ public class ContainerPool {
                 creating.decrementAndGet();
             }
         }
+    }
+
+    /** True when the container's image is known and differs from the one the pool's tag points to now. */
+    private boolean outdated(String containerId) {
+        String current = ops.imageId(spec.image());
+        if (current == null) return false;
+        String own = ops.containerImageId(containerId);
+        return own != null && !own.equals(current);
     }
 
     private void safeRemove(String id) {

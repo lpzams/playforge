@@ -73,6 +73,27 @@ public class CliDockerOps implements DockerOps {
     }
 
     @Override
+    public String imageId(String image) {
+        return inspectOne(List.of(docker, "image", "inspect", "--format", "{{.Id}}", image));
+    }
+
+    @Override
+    public String containerImageId(String containerId) {
+        return inspectOne(List.of(docker, "inspect", "--format", "{{.Image}}", containerId));
+    }
+
+    /** First non-blank output line of a short inspect command; null when it fails. */
+    private String inspectOne(List<String> cmd) {
+        try {
+            List<String> out = new ArrayList<>();
+            if (runner.run(cmd, Map.of(), null, SHORT, new CancellationToken(), out::add).exitCode() != 0) return null;
+            return out.stream().map(String::trim).filter(l -> !l.isEmpty()).findFirst().orElse(null);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    @Override
     public String runDetached(DockerRunSpec spec) {
         List<String> cmd = new ArrayList<>(List.of(docker, "run", "-d",
                 "--cpus", spec.cpus(), "--memory", spec.memory(), "--pids-limit", Integer.toString(spec.pidsLimit())));
