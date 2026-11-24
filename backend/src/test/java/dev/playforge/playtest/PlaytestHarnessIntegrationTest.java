@@ -154,6 +154,26 @@ class PlaytestHarnessIntegrationTest {
         assertThat(run.checkNames()).contains("action:move-left", "action:move-right", "action:shoot-up", "action:shoot-down");
     }
 
+    /**
+     * A shot that fires bullets without moving the player counts: a kind of entity that appears only while the key is
+     * held. With a player present only its own changes counted before, and every shot key of a generated roguelike
+     * failed.
+     */
+    @Test
+    void shootingThatOnlySpawnsBulletsPasses() throws Exception {
+        Run run = harness("shooter");
+        assertThat(run.report().path("passed").asBoolean()).as(run.report().toString()).isTrue();
+        assertThat(run.detail("action:shoot-up")).contains("spawned: bullet");
+    }
+
+    /** A dead shot key must still fail when enemies spawn the same kind of entity on their own. */
+    @Test
+    void deadShootingIsNotCreditedWithTheEnemiesShots() throws Exception {
+        Run run = harness("dead-shooter");
+        assertThat(run.check("action:shoot-up")).as(run.report().toString()).isFalse();
+        assertThat(run.check("action:move-left")).isTrue();
+    }
+
     /** A jump that lands before key release still counts. */
     @Test
     void shortJumpPasses() throws Exception {

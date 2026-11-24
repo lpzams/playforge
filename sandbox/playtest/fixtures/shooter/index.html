@@ -1,0 +1,57 @@
+<!doctype html>
+<html>
+<head><meta charset="UTF-8"><title>shooter</title></head>
+<body style="margin:0;background:#111">
+<canvas id="c" width="320" height="200"></canvas>
+<script>
+  // Twin-stick style: WASD moves, arrows shoot. Shooting fires bullets and does NOT move the player (no recoil).
+  // Meanwhile an enemy wanders and fires its own shots on a timer, so the player-only rule is in force.
+  // ?dead: the arrows do nothing, and the enemy's shots use the same type 'bullet' as the player's would.
+  const DEAD = location.search.includes('dead') || document.title === 'dead-shooter';
+  const c = document.getElementById('c'), g = c.getContext('2d');
+  const s = { status: 'ready', x: 160, y: 150, ex: 40, ey: 40, t: 0, cool: 0, ecool: 0, shots: [], seq: 0 };
+  const held = new Set();
+  addEventListener('keydown', (e) => { held.add(e.code); if (s.status === 'ready' && e.code === 'Space') s.status = 'playing'; });
+  addEventListener('keyup', (e) => held.delete(e.code));
+  let last = performance.now();
+  function frame(now) {
+    const dt = Math.min((now - last) / 1000, 0.05); last = now;
+    if (s.status === 'playing') {
+      s.t += dt;
+      s.x += ((held.has('KeyD') ? 1 : 0) - (held.has('KeyA') ? 1 : 0)) * 120 * dt;
+      s.y += ((held.has('KeyS') ? 1 : 0) - (held.has('KeyW') ? 1 : 0)) * 120 * dt;
+      s.ex = 160 + Math.sin(s.t) * 120; // the enemy drifts on its own
+      s.ecool -= dt;
+      if (s.ecool <= 0) { s.ecool = 0.3; s.shots.push({ id: ++s.seq, type: DEAD ? 'bullet' : 'enemy-shot', x: s.ex, y: s.ey, vx: 0, vy: 150 }); }
+      const fx = (held.has('ArrowRight') ? 1 : 0) - (held.has('ArrowLeft') ? 1 : 0);
+      const fy = (held.has('ArrowDown') ? 1 : 0) - (held.has('ArrowUp') ? 1 : 0);
+      s.cool -= dt;
+      if (!DEAD && (fx || fy) && s.cool <= 0) { s.cool = 0.2; s.shots.push({ id: ++s.seq, type: 'bullet', x: s.x, y: s.y, vx: fx * 300, vy: fy * 300 }); }
+      for (const b of s.shots) { b.x += b.vx * dt; b.y += b.vy * dt; }
+      s.shots = s.shots.filter((b) => b.x > 0 && b.x < 320 && b.y > 0 && b.y < 200);
+    }
+    g.fillStyle = '#203040'; g.fillRect(0, 0, 320, 200);
+    g.fillStyle = '#88ffcc'; g.fillRect(s.x - 8, s.y - 8, 16, 16);
+    g.fillStyle = '#ff6688'; g.fillRect(s.ex - 8, s.ey - 8, 16, 16);
+    g.fillStyle = '#ffcc33'; for (const b of s.shots) g.fillRect(b.x - 2, b.y - 2, 4, 4);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.__GAME_PROBE__ = {
+    version: 1,
+    getState: () => ({ status: s.status, score: 0, entities: [
+      { id: 'hero', type: 'player', x: Math.round(s.x), y: Math.round(s.y) },
+      { id: 'foe', type: 'enemy', x: Math.round(s.ex), y: Math.round(s.ey) },
+      ...s.shots.map((b) => ({ id: 's' + b.id, type: b.type, x: Math.round(b.x), y: Math.round(b.y) })),
+    ] }),
+    actions: [
+      { name: 'move-left', keys: ['KeyA'] }, { name: 'move-right', keys: ['KeyD'] },
+      { name: 'shoot-up', keys: ['ArrowUp'] }, { name: 'shoot-left', keys: ['ArrowLeft'] },
+    ],
+    events: [],
+    start() { if (s.status === 'ready') s.status = 'playing'; },
+    restart() { s.status = 'ready'; s.x = 160; s.y = 150; s.shots = []; },
+  };
+</script>
+</body>
+</html>
