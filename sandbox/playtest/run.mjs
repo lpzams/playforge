@@ -143,6 +143,14 @@ function changesOver(first, samples, playersOnly) {
   return { ids, status };
 }
 
+/** Types of the entities (any type, players or not) that appear during a window: ids absent from its first state. */
+function spawnedTypes(first, samples) {
+  const known = new Set(entitiesOf(first, false).map((e) => String(e.id)));
+  const types = new Set();
+  for (const s of samples) for (const e of entitiesOf(s, false)) if (!known.has(String(e.id))) types.add(String(e.type));
+  return types;
+}
+
 /** Sample-to-sample moves of one entity across a series of states. */
 function stepsOf(states, id) {
   const pos = states.map((s) => entitiesOf(s, false).find((e) => String(e.id) === id)).filter(Boolean);
@@ -338,10 +346,17 @@ async function main() {
 
       const novel = [...keyed.ids].filter((id) => !baseline.ids.has(id));
       const turned = turnedIds([baseA[baseA.length - 1], ...baseB], [key0, ...held], playersOnly).filter((id) => !turnsAnyway.has(id));
+      // With a player present only the player's own changes count (so drifting enemies don't pass a dead key) — but a
+      // key may act by spawning something instead: a shot that fires bullets without moving the player. A kind of
+      // entity that appears while the keys are held and never appeared during the baseline counts. A game that
+      // spawns that kind on its own anyway (enemy shots of the same type) is not credited.
+      const spawned = playersOnly
+        ? [...spawnedTypes(key0, held)].filter((t) => !spawnedTypes(base0, [...baseA, ...baseB]).has(t))
+        : [];
       // Ending the game is not evidence that a control works (the player may just have crashed meanwhile).
       const statusChange = keyed.status && !baseline.status && held[held.length - 1]?.status !== 'gameover';
-      const ok = novel.length > 0 || turned.length > 0 || statusChange;
-      return { ok, novel, turned, playersOnly };
+      const ok = novel.length > 0 || turned.length > 0 || spawned.length > 0 || statusChange;
+      return { ok, novel, turned, spawned, playersOnly };
     };
 
     // action:<name>
@@ -370,8 +385,9 @@ async function main() {
           }
           const scope = m.playersOnly ? "entities of type 'player'" : 'entities';
           check(name, m.ok, m.ok
-            ? `${m.novel.length ? `changed: ${m.novel.join(', ')}` : m.turned.length ? `turned: ${m.turned.join(', ')}` : 'changed: status'}${via}`
-            : `pressing ${action.keys.join('+')} for ${HOLD_MS}ms changed no ${scope}, their direction or status beyond what changes without input`);
+            ? `${m.novel.length ? `changed: ${m.novel.join(', ')}` : m.turned.length ? `turned: ${m.turned.join(', ')}`
+              : m.spawned.length ? `spawned: ${m.spawned.join(', ')}` : 'changed: status'}${via}`
+            : `pressing ${action.keys.join('+')} for ${HOLD_MS}ms changed no ${scope}, their direction or status, and spawned nothing new, beyond what changes without input`);
         } catch (e) {
           check(name, false, e.message);
         }
