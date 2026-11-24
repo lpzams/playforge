@@ -36,6 +36,7 @@ class SetupCheckerTest {
         /** What the reachability probe in the gateway prints, per host: an HTTP status or "ERR <code>". */
         final Map<String, String> reach = new java.util.concurrent.ConcurrentHashMap<>(Map.of("api.anthropic.com", "200 US", "chatgpt.com", "200 CA"));
         final List<List<String>> execs = new java.util.concurrent.CopyOnWriteArrayList<>();
+        volatile Duration execDelay = Duration.ZERO;
         final List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
 
         @Override public boolean available() { return version != null; }
@@ -55,8 +56,11 @@ class SetupCheckerTest {
         @Override public String runDetached(DockerRunSpec spec) { throw new UnsupportedOperationException(); }
         @Override public ExecResult exec(String id, List<String> cmd, byte[] stdin, Duration t, CancellationToken c, Consumer<String> out) {
             execs.add(cmd);
+            if (!execDelay.isZero()) {
+                try { Thread.sleep(execDelay); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            }
             String script = String.join(" ", cmd);
-            reach.forEach((host, answer) -> { if (script.contains("https://" + host + "/")) out.accept(answer); });
+            reach.forEach((host, answer) -> { if (script.contains("h='" + host + "'")) out.accept(answer); });
             return new ExecResult(0, "");
         }
         @Override public void copyIn(String id, Path hostDir) { throw new UnsupportedOperationException(); }
@@ -309,10 +313,52 @@ class SetupCheckerTest {
         assertThat(docker.execs).hasSize(2).allSatisfy(cmd -> {
             assertThat(cmd).noneMatch(a -> a.contains("\""));
             assertThat(String.join(" ", cmd)).doesNotContain(TOKEN);
-            // well inside the 5 s check deadline (which also covers starting docker exec), so a hung connection
-            // reports the real reason instead of a timeout
-            assertThat(String.join(" ", cmd)).contains("AbortSignal.timeout(3000)");
+            // the probe gives up inside the check's deadline (which also covers starting docker exec), so a hung
+            // connection reports the real reason instead of a timeout
+            assertThat(String.join(" ", cmd)).contains("setTimeout(()=>fail('Timeout')," + SetupChecker.REACH_PROBE_MILLIS + ")");
         });
+    }
+
+    @Test
+    void reachabilityGoesThroughTheGatewaysOwnProxyLikeTheSandboxes() {
+        // Fetching straight from the gateway container skipped a configured upstream proxy: with the host online only
+        // through a proxy, Codex read as unreachable while generation worked.
+        real().check();
+        assertThat(docker.execs).allSatisfy(cmd -> {
+            String script = String.join(" ", cmd);
+            assertThat(script).contains("net.connect(3128,'127.0.0.1'").contains("'CONNECT '+h+':443");
+            assertThat(script).doesNotContain("fetch(");
+        });
+    }
+
+    @Test
+    void theReachScriptRunsInNode() throws Exception {
+        // The probe is a JavaScript string built in Java: make sure it at least parses (node --check reads stdin).
+        String script = SetupChecker.reachScript("chatgpt.com");
+        org.junit.jupiter.api.Assumptions.assumeTrue(nodeAvailable(), "node is not on PATH");
+        Process p = new ProcessBuilder("node", "--check").redirectErrorStream(true).start();
+        p.getOutputStream().write(script.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        p.getOutputStream().close();
+        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(p.waitFor()).as(out).isZero();
+    }
+
+    static boolean nodeAvailable() {
+        try {
+            return new ProcessBuilder("node", "--version").start().waitFor() == 0;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    @Test
+    void aSlowReachabilityProbeGetsMoreTimeThanTheOtherChecks() {
+        // A model service reached through a proxy took about 5 s; the 5 s deadline of the other checks reported a
+        // timeout while it was reachable.
+        docker.execDelay = Duration.ofMillis(1500);
+        SetupReport r = real().check(); // the other checks get 500 ms here
+        assertThat(find(r, "workspace").ok()).isTrue();
+        assertThat(find(r, "codex-api").ok()).as(find(r, "codex-api").detail()).isTrue();
     }
 
     // ---- cached report ----

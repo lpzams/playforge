@@ -95,7 +95,7 @@ public class SetupChecker {
 
     private record Spec(String id, String label, String fix, Callable<Outcome> body) {}
 
-    private record Pending(Spec spec, Future<Outcome> future, long deadlineNanos) {}
+    private record Pending(Spec spec, Future<Outcome> future, long deadlineNanos, Duration limit) {}
 
     static final Duration CACHE_FOR = Duration.ofSeconds(30);
 
@@ -153,7 +153,7 @@ public class SetupChecker {
                     checks.addAll(done);
                     boolean gatewayUp = done.stream().anyMatch(c -> c.id().equals("gateway") && c.ok());
                     if (gatewayUp) {
-                        reach.stream().map(s -> submit(exec, s)).toList().forEach(p -> checks.add(await(p)));
+                        reach.stream().map(s -> submit(exec, s, reachLimit())).toList().forEach(p -> checks.add(await(p)));
                     } else {
                         reach.forEach(s -> checks.add(failed(s, "网关没在运行，无法检查连通性")));
                     }
@@ -198,25 +198,41 @@ public class SetupChecker {
                         : new Outcome(true, "网关容器 " + names.container() + " 正在运行"));
     }
 
+    /** Budget of a reachability probe inside the gateway; the check's own deadline adds room for docker exec. */
+    static final int REACH_PROBE_MILLIS = 8000;
+
     /**
-     * Whether the model service answers from where sandboxes go out (the gateway). It fetches the service's Cloudflare
-     * diagnostics page /cdn-cgi/trace: no credentials, no quota, 200 when reachable, and it tells which exit region
-     * the service sees. Not an API endpoint: those answer credential-less requests with errors (chatgpt.com answered
-     * 451 "no_biscuit_no_service"), which once read as a region block while the service was reachable.
-     * The script has no double quotes: Windows mangles them in process arguments.
+     * Whether the model service answers the way sandboxes reach it: through the gateway's own proxy (127.0.0.1:3128
+     * inside the gateway container), so the allowlist and a configured upstream proxy are on the path too. Fetching
+     * directly from the gateway container skipped the upstream, and with the host only online through a proxy it
+     * reported "unreachable" while generation worked.
+     * <p>
+     * It reads the service's Cloudflare diagnostics page /cdn-cgi/trace: no credentials, no quota, 200 when reachable,
+     * and it tells which exit region the service sees. Not an API endpoint: those answer credential-less requests with
+     * errors (chatgpt.com answered 451 "no_biscuit_no_service"), which once read as a region block while the service
+     * was reachable. The script has no double quotes: Windows mangles them in process arguments.
      */
+    static String reachScript(String host) {
+        return "const net=require('net'),tls=require('tls'),h='" + host + "';"
+                + "const fail=c=>{console.log('ERR '+c);process.exit(0)};"
+                + "setTimeout(()=>fail('Timeout'),"+ REACH_PROBE_MILLIS + ");"
+                + "const s=net.connect(3128,'127.0.0.1',()=>s.write('CONNECT '+h+':443 HTTP/1.1\\r\\nHost: '+h+':443\\r\\n\\r\\n'));"
+                + "s.on('error',e=>fail(e.code||e.name));"
+                + "s.once('data',d=>{const p=String(d).split(' ')[1];if(p!=='200')return fail('gateway '+p);"
+                + "const t=tls.connect({socket:s,servername:h},()=>t.write('GET /cdn-cgi/trace HTTP/1.1\\r\\nHost: '+h+'\\r\\nConnection: close\\r\\n\\r\\n'));"
+                + "let b='';t.on('data',x=>b+=x);t.on('error',e=>fail(e.code||e.name));"
+                + "t.on('end',()=>{const m=/loc=(\\w+)/.exec(b);console.log((b.split(' ')[1]||'-')+' '+(m?m[1]:'-'));process.exit(0)})})";
+    }
+
     private Spec reachSpec(String id, String label, String host) {
-        String url = "https://" + host + "/cdn-cgi/trace";
-        String script = "fetch('" + url + "',{signal:AbortSignal.timeout(3000)})"
-                + ".then(async r=>{const m=/loc=(\\w+)/.exec(await r.text());console.log(r.status+' '+(m?m[1]:'-'))},"
-                + "e=>console.log('ERR '+((e.cause&&e.cause.code)||e.name)))";
+        String script = reachScript(host);
         return new Spec(id, label,
-                "沙箱的流量从网关容器直接出网：连不上时检查代理 / VPN 是否覆盖了 Docker 的流量（例如开启 TUN 模式），"
-                        + "或者网络是否在抖动，稍后点「重新检查」",
+                "沙箱经网关出网（配置了上游代理时再经代理）：连不上时检查代理 / VPN 是否在运行、是否允许 Docker 的连接"
+                        + "（上游代理要允许局域网连接），或者网络是否在抖动，稍后点「重新检查」",
                 () -> {
                     List<String> out = new ArrayList<>();
                     docker.exec(EgressGateway.Names.APP.container(), List.of("node", "-e", script), null,
-                            Duration.ofSeconds(5), new CancellationToken(), out::add);
+                            reachLimit(), new CancellationToken(), out::add);
                     String answer = out.stream().map(String::trim).filter(l -> !l.isEmpty()).reduce((a, b) -> b).orElse("");
                     if (answer.startsWith("ERR")) return new Outcome(false, "连不上 " + host + "（" + answer.substring(3).trim() + "）");
                     String[] parts = answer.split(" ");
@@ -300,7 +316,20 @@ public class SetupChecker {
     }
 
     private Pending submit(ExecutorService exec, Spec spec) {
-        return new Pending(spec, exec.submit(spec.body()), System.nanoTime() + timeout.toNanos());
+        return submit(exec, spec, timeout);
+    }
+
+    private Pending submit(ExecutorService exec, Spec spec, Duration limit) {
+        return new Pending(spec, exec.submit(spec.body()), System.nanoTime() + limit.toNanos(), limit);
+    }
+
+    /**
+     * Deadline of a reachability check: the probe's own budget plus room for starting docker exec. A model service
+     * reached through a proxy can take several seconds (chatgpt.com took about 5), longer than the other checks need.
+     */
+    private Duration reachLimit() {
+        Duration probe = Duration.ofMillis(REACH_PROBE_MILLIS).plusSeconds(2);
+        return probe.compareTo(timeout) > 0 ? probe : timeout;
     }
 
     private SetupReport.Check await(Pending p) {
@@ -311,7 +340,8 @@ public class SetupChecker {
             return new SetupReport.Check(s.id(), s.label(), o.ok(), o.detail(), o.ok() ? null : s.fix());
         } catch (TimeoutException e) {
             p.future().cancel(true);
-            String limit = timeout.toMillis() % 1000 == 0 ? timeout.toSeconds() + " 秒" : timeout.toMillis() + " 毫秒";
+            Duration d = p.limit();
+            String limit = d.toMillis() % 1000 == 0 ? d.toSeconds() + " 秒" : d.toMillis() + " 毫秒";
             return failed(s, "检查超时（超过 " + limit + "）");
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
