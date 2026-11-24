@@ -2,7 +2,8 @@
 
 function card(game) {
   const a = analyse(game);
-  const meta = [`用时 ${duration(a.totalMs)}`, a.blockers.length ? `审查中改掉 ${a.blockers.length} 个问题` : '审查一次通过'];
+  const meta = [game.runs.length > 1 ? `共 ${game.runs.length} 版` : null, `用时 ${duration(a.totalMs)}`,
+    a.blockers.length ? `审查中改掉 ${a.blockers.length} 个问题` : '审查一次通过'].filter(Boolean);
   return el('a', { class: 'card', href: gameUrl(game) },
     thumb(game),
     el('div', { class: 'card-text' },

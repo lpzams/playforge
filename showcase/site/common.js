@@ -74,9 +74,12 @@ function analyse(game) {
   const checks = playtests[playtests.length - 1]?.payload.checks || [];
   const tokens = events.filter((e) => e.type === 'USAGE')
     .reduce((n, e) => n + Number(e.payload.inputTokens || 0) + Number(e.payload.outputTokens || 0), 0);
-  const first = events.find((e) => e.type === 'RUN_STARTED');
-  const last = [...events].reverse().find((e) => e.type === 'RUN_FINISHED');
-  const totalMs = first && last ? new Date(last.ts) - new Date(first.ts) : 0;
+  // Each version's own start-to-finish time, summed: the gap between versions (a day, say) is not working time.
+  const totalMs = game.runs.reduce((sum, r) => {
+    const first = r.events.find((e) => e.type === 'RUN_STARTED');
+    const last = [...r.events].reverse().find((e) => e.type === 'RUN_FINISHED');
+    return sum + (first && last ? Math.max(0, new Date(last.ts) - new Date(first.ts)) : 0);
+  }, 0);
   return { reviews, blockers, playtests, checks, tokens, totalMs };
 }
 
