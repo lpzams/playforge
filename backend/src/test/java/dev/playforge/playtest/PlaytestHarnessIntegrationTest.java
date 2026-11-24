@@ -142,6 +142,18 @@ class PlaytestHarnessIntegrationTest {
         assertThat(run.checkNames()).contains("action:up", "action:down", "action:left", "action:right");
     }
 
+    /**
+     * Movement with acceleration and friction glides on for a moment after a key is released. The harness waits for
+     * the player to stop before each baseline; otherwise the end of the glide marked the player as "moving anyway"
+     * and real moves and shot recoils failed at random (a generated roguelike failed 3–5 of 8 controls).
+     */
+    @Test
+    void glidingMovementAndShootingPass() throws Exception {
+        Run run = harness("inertia");
+        assertThat(run.report().path("passed").asBoolean()).as(run.report().toString()).isTrue();
+        assertThat(run.checkNames()).contains("action:move-left", "action:move-right", "action:shoot-up", "action:shoot-down");
+    }
+
     /** A jump that lands before key release still counts. */
     @Test
     void shortJumpPasses() throws Exception {
