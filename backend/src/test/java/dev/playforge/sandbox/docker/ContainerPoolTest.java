@@ -28,12 +28,19 @@ class ContainerPoolTest {
         final Set<String> unhealthy = ConcurrentHashMap.newKeySet();
 
         final List<String> calls = new CopyOnWriteArrayList<>();
+        /** Id of the image the tag currently points to (null: unknown, as with a Docker that can't tell). */
+        volatile String currentImage = "sha256:one";
+        final Map<String, String> imageOf = new ConcurrentHashMap<>();
 
         @Override public boolean available() { return available; }
         @Override public boolean imageExists(String image) { return true; }
+        @Override public String imageId(String image) { return currentImage; }
+        @Override public String containerImageId(String id) { return imageOf.get(id); }
         @Override public String runDetached(DockerRunSpec spec) {
             calls.add("runDetached");
-            return "c" + created.incrementAndGet();
+            String id = "c" + created.incrementAndGet();
+            if (currentImage != null) imageOf.put(id, currentImage);
+            return id;
         }
         @Override public int removeLabeled(Map<String, String> labels) {
             calls.add("removeLabeled " + labels);
@@ -110,6 +117,33 @@ class ContainerPoolTest {
         pool.start();
         await().atMost(Duration.ofSeconds(5)).until(() -> pool.idleCount() == 2);
         assertThat(ops.calls).noneMatch(c -> c.startsWith("removeLabeled"));
+    }
+
+    /**
+     * The sandbox image was rebuilt (e.g. a fixed playtest harness) while containers from the old image sat warm in
+     * the pool: a run then played its game with the old harness. Acquire hands out only containers of the image the
+     * tag points to now, and replaces the stale ones.
+     */
+    @Test
+    void acquireReplacesContainersOfAnOutdatedImage() {
+        pool.start();
+        await().atMost(Duration.ofSeconds(5)).until(() -> pool.idleCount() == 2); // c1, c2 on sha256:one
+        ops.currentImage = "sha256:two";
+
+        String id = pool.acquire(Duration.ofSeconds(5));
+
+        assertThat(id).isNotIn("c1", "c2");
+        assertThat(ops.imageOf.get(id)).isEqualTo("sha256:two");
+        await().atMost(Duration.ofSeconds(5)).until(() -> ops.removed.containsAll(List.of("c1", "c2")));
+    }
+
+    /** When Docker can't tell the image ids, containers are handed out as before. */
+    @Test
+    void unknownImageIdsDoNotBlockAcquire() {
+        ops.currentImage = null;
+        pool.start();
+        await().atMost(Duration.ofSeconds(5)).until(() -> pool.idleCount() == 2);
+        assertThat(pool.acquire(Duration.ofSeconds(5))).isIn("c1", "c2");
     }
 
     /** After a Docker Desktop restart, warmed containers are gone; acquire must not hand them out. */
