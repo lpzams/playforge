@@ -104,6 +104,9 @@ class AiPlaytestOrchestrationTest {
         Step fix = steps(run, StepType.FIX).getFirst();
         assertThat(fix.getTrigger()).isEqualTo(StepTrigger.PLAYTEST);
         assertThat(scriptedCoder.calls.getLast().prompt()).contains("ai-play: coins should be catchable");
+        // The fixer sees the script that made the assertion, and must not bend the design to it.
+        assertThat(scriptedCoder.calls.getLast().prompt()).contains(DEFAULT_PLAY_SCRIPT.strip())
+                .contains("Do not add, remove or retune game mechanics");
         assertThat(scriptedPlayer.calls).hasSize(1);
         assertThat(playtester.playedScripts).hasSize(2).containsOnly(DEFAULT_PLAY_SCRIPT);
         assertThat(scriptedJudge.calls).hasSize(1);
