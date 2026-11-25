@@ -179,11 +179,17 @@ const retrying = ref(false);
 const retryError = ref('');
 watch(selectedRunId, () => { retryError.value = ''; });
 
-// Continue keeps the failed version's code and starts at the review: only when that code was written (a continued
-// version carried its code over) and not for a single-agent project. The server also checks the workspace.
-const continuable = computed(() => retryable.value && selected.value!.pipeline !== 'SINGLE'
-  && (selected.value!.continueOf != null
-    || selected.value!.steps.some((s) => s.type === 'CODE' && s.status === 'DONE')));
+// Continue keeps the failed version's code (not for a single-agent project). When that code was written (or a
+// continued version carried it over) the new version starts at the review ("接着修"); when writing it never finished
+// (e.g. it timed out), it writes on from the half-written code ("接着写"). Whether anything was left to continue is
+// the server's call: it checks the workspace and refuses with a reason.
+const continuable = computed(() => retryable.value && selected.value!.pipeline !== 'SINGLE');
+const continueWrites = computed(() => {
+  const r = selected.value;
+  if (!r) return false;
+  const coded = (r.continueOf != null && !r.continueCode) || r.steps.some((s) => s.type === 'CODE' && s.status === 'DONE');
+  return !coded;
+});
 /** For a run that kept a failed version's code: that version's number. */
 const continuedVersion = (r: RunView) => {
   if (r.continueOf == null) return null;
@@ -425,6 +431,7 @@ onUnmounted(() => {
         :label="storyLabel(selected)"
         :restored-version="restoredVersion(selected)"
         :continued-version="continuedVersion(selected)"
+        :continued-code="!!selected.continueCode"
         :follow-up="runs.indexOf(selected) > 0"
         :single="selected.pipeline === 'SINGLE'"
         :markup-image="selected.markup ? api.markupImageUrl(selected.id) : null"
@@ -435,10 +442,11 @@ onUnmounted(() => {
           <div class="retry-actions">
             <button type="button" class="pill tonal" data-test="retry" :disabled="retrying" @click="retry()">重试这一版</button>
             <button v-if="continuable" type="button" class="pill tonal" data-test="continue" :disabled="retrying"
-              @click="retry(true)">接着修（保留代码）</button>
+              @click="retry(true)">{{ continueWrites ? '接着写（保留已写的代码）' : '接着修（保留代码）' }}</button>
             <button type="button" class="pill plain" data-test="rephrase" @click="rephrase">换个说法</button>
           </div>
-          <p v-if="continuable" class="muted continue-note" data-test="continue-note">不重写代码，从审查接着走</p>
+          <p v-if="continuable" class="muted continue-note" data-test="continue-note">
+            {{ continueWrites ? '不从头重写，接着上次没写完的代码继续' : '不重写代码，从审查接着走' }}</p>
           <p v-if="retryError" class="error-text" data-test="retry-error">{{ retryError }}</p>
         </div>
       </RunStory>

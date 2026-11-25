@@ -84,9 +84,10 @@ class ContinueApiTest {
             Step review = store.startStep(id, StepType.REVIEW, 0, StepTrigger.NONE);
             store.failStep(review.getId(), "usage limit reached");
         } else {
-            store.failStep(code.getId(), "usage limit reached");
+            store.failStep(code.getId(), "claude timed out after 1200000 ms");
         }
-        store.finishRun(id, status, status == RunStatus.FAILED ? "REVIEW step failed" : null, null);
+        String error = coded ? "REVIEW step failed" : "CODE step failed: claude timed out after 1200000 ms";
+        store.finishRun(id, status, status == RunStatus.FAILED ? error : null, null);
         return id;
     }
 
@@ -186,11 +187,46 @@ class ContinueApiTest {
     }
 
     @Test
-    void codeNotFinishedIs409() throws Exception {
+    void codeNotFinishedWithLeftCodeContinuesWritingIt() throws Exception {
         String projectId = finishedProject("消消乐");
         long failed = finishedRun(projectId, "多一种颜色", null, RunStatus.FAILED, false, Pipeline.FULL);
         leaveCode(projectId, "half.js");
-        conflict(projectId, failed, "这一版的代码还没写完，没法接着修，可以重试", 2);
+
+        String body = continueRun(projectId, failed).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long run = json.readTree(body).get("runId").asLong();
+        JsonNode v = getJson("/api/runs/" + run);
+        assertThat(v.get("continueOf").asLong()).isEqualTo(failed);
+        assertThat(v.get("continueCode").asBoolean()).isTrue();
+        assertThat(getJson("/api/runs/" + failed).get("continueCode").asBoolean()).isFalse();
+
+        await().atMost(Duration.ofSeconds(20))
+                .until(() -> getJson("/api/runs/" + run).get("status").asText().equals("SUCCEEDED"));
+        List<String> types = new ArrayList<>();
+        getJson("/api/runs/" + run).get("steps").forEach(s -> types.add(s.get("type").asText()));
+        assertThat(types).containsExactly("CODE", "REVIEW", "PLAYTEST", "COMMIT");
+        assertThat(workspace(projectId).resolve("half.js")).exists(); // kept, not thrown away
+    }
+
+    @Test
+    void codeNotFinishedWithoutLeftCodeIs409() throws Exception {
+        String projectId = finishedProject("消消乐");
+        long failed = finishedRun(projectId, "多一种颜色", null, RunStatus.FAILED, false, Pipeline.FULL);
+        conflict(projectId, failed, "这一版的代码没写完，也没留下任何代码，没法接着写，可以重试", 2);
+    }
+
+    @Test
+    void continueCodeRunWhoseCodeFailedAgainContinuesWritingAgain() throws Exception {
+        String projectId = finishedProject("塔防");
+        long first = finishedRun(projectId, "加一种塔", null, RunStatus.FAILED, false, Pipeline.FULL);
+        long second = store.createRun(projectId, "加一种塔", null, Pipeline.FULL, first, true).getId();
+        store.failStep(store.startStep(second, StepType.CODE, 0, StepTrigger.NONE).getId(), "claude timed out");
+        store.finishRun(second, RunStatus.FAILED, "CODE step failed: claude timed out", null);
+        leaveCode(projectId, "tower.js");
+
+        String body = continueRun(projectId, second).andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        long run = json.readTree(body).get("runId").asLong();
+        assertThat(getJson("/api/runs/" + run).get("continueCode").asBoolean()).isTrue();
+        awaitFinished(run);
     }
 
     @Test

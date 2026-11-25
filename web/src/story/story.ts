@@ -145,12 +145,17 @@ const arr =<T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
  * @param opts.continuedVersion for a run that kept a failed version's code ("接着修"): that version's number. It
  *                    has no CODE step, so the story says where its code came from before the first review.
+ * @param opts.continuedCode with continuedVersion: that version never finished its code ("接着写"), so this run
+ *                    writes on from it, starting with CODE.
  * @param opts.single a single-agent (control group) run: no review or fix, the playtest only records. The
  *                    PLAYTEST_RESULT event's reportOnly flag says the same for replays without the run.
  */
 export function buildStory(
   events: RunEvent[],
-  opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean; continuedVersion?: number | null },
+  opts: {
+    previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean;
+    continuedVersion?: number | null; continuedCode?: boolean;
+  },
 ): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
@@ -170,7 +175,9 @@ export function buildStory(
   if (opts.continuedVersion != null) {
     entries.push({
       key: 'continue', actor: 'Git', cls: 'git', mono: 'G', running: false, time: '',
-      lines: [`接着第 ${opts.continuedVersion} 版的代码继续修，没有重写代码。`],
+      lines: [opts.continuedCode
+        ? `接着第 ${opts.continuedVersion} 版没写完的代码继续写，没有从头重写。`
+        : `接着第 ${opts.continuedVersion} 版的代码继续修，没有重写代码。`],
       quotes: [], failures: [], checks: '', ai: null, hints: [], blocked: '',
     });
   }

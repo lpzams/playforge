@@ -548,12 +548,35 @@ describe('ProjectPage', () => {
         expect((await mountPage()).find('[data-test="continue"]').exists()).toBe(true);
       });
 
-      it('is not offered when the code was never finished, on an older version, or for a single-agent project', async () => {
+      it('offers to write on when the code was never finished (the server checks something was left)', async () => {
         const codeFailed = [{ ...codeDone[0], status: 'FAILED' as const }];
-        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), failed({ steps: codeFailed })], true))]]);
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+          json(project([run(5, 'SUCCEEDED'), failed({ error: 'CODE step failed: claude timed out', steps: codeFailed })], true))]]);
         const w = await mountPage();
         expect(w.find('[data-test="retry"]').exists()).toBe(true);
-        expect(w.find('[data-test="continue"]').exists()).toBe(false);
+        expect(w.find('[data-test="continue"]').text()).toBe('接着写（保留已写的代码）');
+        expect(w.find('[data-test="continue-note"]').text()).toBe('不从头重写，接着上次没写完的代码继续');
+
+        // A "接着写" version whose code failed again: still unfinished code, so write on again.
+        const again = failed({ id: 7, continueOf: 6, continueCode: true, steps: codeFailed });
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+          json(project([run(5, 'SUCCEEDED'), failed({ steps: codeFailed }), again], true))]]);
+        expect((await mountPage()).find('[data-test="continue"]').text()).toBe('接着写（保留已写的代码）');
+      });
+
+      it('writing on posts to continue and shows the refusal when nothing was left', async () => {
+        const codeFailed = [{ ...codeDone[0], status: 'FAILED' as const }];
+        stubApi([
+          ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([failed({ steps: codeFailed })]))],
+          ['POST', /\/runs\/6\/continue$/, () => json({ error: '这一版的代码没写完，也没留下任何代码，没法接着写，可以重试' }, 409)],
+        ]);
+        const w = await mountPage();
+        await w.find('[data-test="continue"]').trigger('click');
+        await flushPromises();
+        expect(w.find('[data-test="retry-error"]').text()).toBe('这一版的代码没写完，也没留下任何代码，没法接着写，可以重试');
+      });
+
+      it('is not offered on an older version or for a single-agent project', async () => {
 
         stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([coded({ id: 5 }), run(6, 'FAILED')], true))]]);
         const older = await mountPage();

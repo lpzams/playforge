@@ -141,7 +141,8 @@ public class RunOrchestrator {
             if (!resumed && !continued) git.discardUncommittedChanges();
             String base = resumed ? run.getBaseCommit() : git.head().orElse(null);
             if (!resumed) store.markRunStarted(runId, base);
-            events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base, "continueOf", run.getContinueOf()));
+            events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base, "continueOf", run.getContinueOf(),
+                    "continueCode", run.continuesCode()));
 
             Instant execStart = Instant.now();
             for (int replacements = 0; ; replacements++) {
@@ -246,7 +247,8 @@ public class RunOrchestrator {
         long runId = ctx.run().getId();
         while (true) {
             List<Step> history = store.listSteps(runId);
-            PlanDecision decision = planner.next(history, ctx.run().getPipeline(), ctx.run().getContinueOf() != null);
+            PlanDecision decision = planner.next(history, ctx.run().getPipeline(), ctx.run().getContinueOf() != null,
+                    ctx.run().continuesCode());
             if (decision instanceof Finish f) {
                 String commit = f.status() == RunStatus.SUCCEEDED ? ctx.git().head().orElse(null) : null;
                 if (f.status() == RunStatus.SUCCEEDED) archivePreview(ctx);
@@ -283,11 +285,27 @@ public class RunOrchestrator {
             } catch (EngineException | RuntimeException e) {
                 // A failure in a dead sandbox says nothing about the step: leave it RUNNING and move to a new sandbox.
                 if (!ctx.sandbox().alive()) throw new SandboxLostException(step.getType() + " step lost its sandbox", e);
+                keepPartialCode(ctx, step);
                 store.failStep(step.getId(), e.getMessage());
                 events.publish(runId, RunEventType.STEP_FINISHED, SYSTEM,
                         mapOf("stepId", step.getId(), "status", StepStatus.FAILED, "error", e.getMessage()));
             }
             ctx.cancel().throwIfCancelled();
+        }
+    }
+
+    /**
+     * A CODE or FIX step that failed (engine error, timeout) may have written most of the game already: copy the
+     * sandbox's files to the workspace, uncommitted, so "接着写/接着修" can pick them up instead of starting over.
+     * The next run that is not a continuation discards them. Best effort: a failed copy is only logged, the step
+     * keeps its own failure.
+     */
+    private void keepPartialCode(Ctx ctx, Step step) {
+        if (step.getType() != StepType.CODE && step.getType() != StepType.FIX) return;
+        try {
+            ctx.sandbox().syncOut(ctx.hostDir());
+        } catch (RuntimeException e) {
+            log.warn("run {}: could not keep the code of the failed {} step: {}", ctx.run().getId(), step.getType(), e.getMessage());
         }
     }
 
@@ -312,7 +330,11 @@ public class RunOrchestrator {
         String instruction = ctx.run().getInstruction();
         switch (step.getType()) {
             case CODE -> {
-                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, PromptTemplates.code(instruction, artDirection)));
+                // "接着写": the source run's half-written code is in the workspace (and so in the sandbox): write on from it.
+                String prompt = ctx.run().continuesCode()
+                        ? PromptTemplates.continueCode(instruction, store.getRun(ctx.run().getContinueOf()).getError(), artDirection)
+                        : PromptTemplates.code(instruction, artDirection);
+                AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, prompt));
                 ctx.sandbox().syncOut(ctx.hostDir());
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }
