@@ -236,6 +236,11 @@ public final class PromptTemplates {
                   losing a heart) is not a check of the game. Make it happen with the controls, or leave it out.
                 - Write 3 to 8 assertions; write each message as a short sentence in Simplified Chinese that says
                   what should happen (for example "按 → 键后篮子向右移动").
+                - The screenshots are all a judge will see of the game, so spend them on its main content in action:
+                  play with the controls held (move and shoot) and shoot while enemies, bullets or effects are on
+                  screen, not only at the start and end. If the game offers a shortcut to later content (a key or
+                  menu that starts a boss fight or a later level), use it and screenshot a few seconds after any
+                  intro, mid-fight.
                 - Finish within 40 seconds. Do not import anything and do not touch the DOM.
 
                 Reply with ONLY the module in a ```js code block.
