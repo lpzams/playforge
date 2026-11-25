@@ -17,7 +17,8 @@ public final class PromptTemplates {
             Project rules:
             - The working directory is a Vite project. A new project starts from a small working starter game
               (index.html, src/main.js, src/probe-sdk.js, vite.config.js); replace the game, keep the structure.
-              Dependencies are preinstalled (vite, phaser); you may `import Phaser from 'phaser'`.
+              Dependencies are preinstalled (vite, phaser, three); you may `import Phaser from 'phaser'` or
+              `import * as THREE from 'three'`. src/voxel-kit.js is a ready kit for a 3D voxel look (see below).
             - Keep each concern in its own module under src/.
             - Do not change vite.config.js: it must keep base: './' (the game is served from a sub-path).
             - Every game MUST call installProbe() from src/probe-sdk.js (window.__GAME_PROBE__, version 1):
@@ -55,6 +56,15 @@ public final class PromptTemplates {
               screen shake or flash on damage, small squash/bounce animations.
             - Style the HUD and the start / game-over screens: readable type, the palette, a clear call to action.
             - Keep it light: the game must stay smooth and the canvas must not be blank at any moment.
+            - When the request asks for a 3D, voxel, isometric or miniature (diorama) look, build the world with
+              src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the isometric camera,
+              sun and soft shadows, bloom and the tilt-shift blur; textures()/materials() give pixel-art block
+              textures; Blocks batches static blocks (rooms, terrain, props) into a few draw calls; voxelFigure,
+              voxelTree and voxelWater are starting points for characters, plants and water. Build characters,
+              enemies and props from several small blocks with their own colours and details, not single cubes.
+              Keep the HUD as 2D text over the 3D view (a second transparent canvas or DOM elements on top), and
+              report entities in the probe by their world x and z. The playtest browser has no GPU: keep static
+              geometry in Blocks, avoid thousands of separate meshes, and keep the shadow map at 1024.
             """;
 
     public static String code(String instruction) {

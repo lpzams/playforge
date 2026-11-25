@@ -26,6 +26,14 @@ class PromptTemplatesTest {
         assertThat(PromptTemplates.code("x")).contains("Art direction");
     }
 
+    /** Generated art drawn as flat 2D shapes looked dated; a voxel kit gives a 3D miniature look without image files. */
+    @Test
+    void codePromptOffersTheVoxelKitForA3dLook() {
+        String p = PromptTemplates.code("x");
+        assertThat(p).contains("three").contains("src/voxel-kit.js").contains("createStage").contains("Blocks")
+                .contains("tilt-shift");
+    }
+
     @Test
     void codePromptMentionsTemplateAndProbeSdk() {
         String p = PromptTemplates.code("x");
