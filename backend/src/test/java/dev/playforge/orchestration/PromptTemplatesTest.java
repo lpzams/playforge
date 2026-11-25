@@ -9,6 +9,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PromptTemplatesTest {
 
+    /** A twin-stick game with the diagonal diorama camera felt "strange and uncomfortable": WASD moved diagonally. */
+    @Test
+    void voxelGamesThePlayerSteersKeepTheFrontCamera() {
+        String p = PromptTemplates.code("x");
+        assertThat(p).contains("default front camera for any game the").contains("camera: 'iso'")
+                .contains("never for direct control");
+    }
+
     /**
      * Each full re-review of a big game found new details (7 → 3 → 4 blockers) and never converged. A re-review checks
      * the previous blockers and regressions; other new findings are suggestions unless they break the game.
