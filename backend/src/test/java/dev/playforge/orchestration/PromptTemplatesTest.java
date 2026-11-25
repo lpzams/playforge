@@ -96,6 +96,16 @@ class PromptTemplatesTest {
                 .doesNotContain("Playthrough script");
     }
 
+    /**
+     * The judge saw only the start room (all screenshots in the first second) and twice said difficulty and feel
+     * couldn't be judged. The player is told to spend the shots mid-action and to use a shortcut to later content.
+     */
+    @Test
+    void playerPromptAsksForScreenshotsOfTheGameInAction() {
+        assertThat(PromptTemplates.player("x")).contains("main content in action").contains("shortcut to later content")
+                .contains("mid-fight");
+    }
+
     @Test
     void judgePromptListsScreenshotsAndAsksForChineseJson() {
         String p = PromptTemplates.judge("躲陨石",
