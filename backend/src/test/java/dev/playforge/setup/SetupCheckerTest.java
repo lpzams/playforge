@@ -95,7 +95,7 @@ class SetupCheckerTest {
     PlayforgeProperties props(String provider, String coder, String reviewer, boolean egress) {
         var sandbox = new PlayforgeProperties.SandboxConfig(provider, "playforge-sandbox:p4", 2, Duration.ofSeconds(60),
                 codexAuth.toString(), "docker",
-                new PlayforgeProperties.Egress(egress, "", List.of("api.anthropic.com"), "egress.mjs"));
+                new PlayforgeProperties.Egress(egress, "", List.of("api.anthropic.com"), "egress.mjs"), null);
         return new PlayforgeProperties(workspace.toString(), null,
                 new PlayforgeProperties.Engines(coder, reviewer, null, null), sandbox, tmp.resolve("previews").toString(),
                 web.toString(), null);

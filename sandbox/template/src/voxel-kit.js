@@ -187,6 +187,18 @@ export function voxelWater(tex, { size = 120, y = -0.75, repeat = 30 } = {}) {
   return mesh;
 }
 
+/** True when WebGL runs on a software rasterizer (SwiftShader, llvmpipe) instead of a GPU. */
+export function isSoftwareRenderer(renderer) {
+  try {
+    const gl = renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = String(info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER));
+    return /swiftshader|llvmpipe|software/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 function tiltShiftPass(horizontal, width, height, focus, spread) {
   return new ShaderPass({
     uniforms: {
@@ -221,7 +233,13 @@ export function createStage({
   bloom = 0.35, tiltShift = { focus: 0.47, spread: 0.28 }, shadows = true, shadowSize = 1024,
 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
-  renderer.setPixelRatio(1);
+  // Without a GPU (the automated playtest's browser renders WebGL in software) a full-quality frame took ~0.5 s:
+  // render at half resolution and without shadows there, so the game stays playable and its screenshots finish.
+  // Players with a GPU get the full look. stage.software tells the game, if it wants to cut more.
+  const software = isSoftwareRenderer(renderer);
+  const ratio = software ? 0.5 : 1;
+  if (software) shadows = false;
+  renderer.setPixelRatio(ratio);
   renderer.setSize(width, height, false);
   renderer.shadowMap.enabled = shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -250,7 +268,7 @@ export function createStage({
   scene.add(sun, sun.target);
 
   const composer = new EffectComposer(renderer);
-  composer.setPixelRatio(1);
+  composer.setPixelRatio(ratio);
   composer.setSize(width, height);
   composer.addPass(new RenderPass(scene, camera));
   if (bloom > 0) composer.addPass(new UnrealBloomPass(new THREE.Vector2(width, height), bloom, 0.6, 0.85));
@@ -261,7 +279,7 @@ export function createStage({
   composer.addPass(new OutputPass());
 
   return {
-    scene, camera, renderer, sun, composer,
+    scene, camera, renderer, sun, composer, software,
     /** Smoothly moves the camera (and the sun's shadow box) to look at `pos`; `snap` jumps there at once. */
     follow(pos, snap = false) {
       target.lerp(pos, snap ? 1 : 0.12);
