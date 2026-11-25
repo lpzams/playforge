@@ -41,6 +41,16 @@ class PromptTemplatesTest {
     }
 
     @Test
+    void codersStopAtAPassingBuildAndLeaveBrowserTestingToThePlatform() {
+        // A 3D game was written and built in 13 minutes; the coder then spent the rest of its 20 writing its own
+        // browser bot to play the game, timed out, and the finished code was lost.
+        String rules = PromptTemplates.code("x");
+        assertThat(rules).contains("Stop once the game is implemented and the build passes")
+                .contains("do not start browsers").contains("playtest bots");
+        assertThat(PromptTemplates.fixFromReview("x", List.of())).contains("do not start browsers");
+    }
+
+    @Test
     void markupSectionGivesBoxesInCanvasPixelsAndTheImage() {
         dev.playforge.run.Markup m = new dev.playforge.run.Markup(new dev.playforge.run.Markup.Canvas(480, 320),
                 java.util.List.of(new dev.playforge.run.Markup.Box(0.25, 0.125, 0.5, 0.25), new dev.playforge.run.Markup.Box(0, 0, 0.1, 0.1)));
