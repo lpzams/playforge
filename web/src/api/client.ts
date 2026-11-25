@@ -42,6 +42,9 @@ export const api = {
   /** A new version with the same request (and markup) as a failed or cancelled one. */
   retryRun: (projectId: string, runId: number) =>
     request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/retry`),
+  /** Keeps the failed version's uncommitted code and starts again at the review (no rewrite). */
+  continueRun: (projectId: string, runId: number) =>
+    request<Created>('POST', `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/continue`),
   /** Plain GET links: the browser downloads the zip of one version (source code / built game). */
   sourceZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/source.zip`,
   gameZipUrl: (projectId: string, runId: number) => `/api/projects/${encodeURIComponent(projectId)}/runs/${runId}/game.zip`,

@@ -242,6 +242,18 @@ describe('story', () => {
     expect(s.note).toBeNull();
   });
 
+  it('a continued version says it kept the code, then starts at the review', () => {
+    const s = buildStory([ev('RUN_STARTED', { resumed: false, continueOf: 6 }, 0),
+      step('REVIEW', 1), ev('REVIEW_RESULT', { issues: [] }, 20), ev('STEP_FINISHED', { status: 'DONE' }, 20),
+      step('PLAYTEST', 20), ev('PLAYTEST_RESULT', { passed: true, checks: [{ name: 'load', passed: true }] }, 30),
+      ev('STEP_FINISHED', { status: 'DONE' }, 30), step('COMMIT', 30),
+      ev('RUN_FINISHED', { status: 'SUCCEEDED', commit: 'abc1234' }, 31)], { previewBase: null, continuedVersion: 2 });
+    expect(s.entries.map((e) => e.actor)).toEqual(['Git', 'Codex', '自动试玩', 'Git']);
+    expect(s.entries[0].lines).toEqual(['接着第 2 版的代码继续修，没有重写代码。']);
+    expect(s.entries[0].running).toBe(false);
+    expect(s.entries[1].lines).toEqual(['审查通过，没有发现问题。']);
+  });
+
   it('a step cut short by cancelling is not told as done', () => {
     const s = buildStory([step('CODE', 0), ev('FILE_CHANGED', { path: 'src/a.js' }, 4, 'claude'),
       ev('RUN_FINISHED', { status: 'CANCELLED', reason: 'cancelled' }, 10)], { previewBase: null, followUp: true });

@@ -236,4 +236,64 @@ class RunPlannerTest {
         assertThat(planner.next(h, Pipeline.FULL)).isEqualTo(planner.next(h));
         assertThat(planner.next(h, null)).isEqualTo(planner.next(h));
     }
+
+    // --- continue (keeps a failed run's code): no CODE, straight to REVIEW round 0 with fresh budgets ---
+
+    @Test
+    void continueStartsWithReviewNotCode() {
+        assertThat(planner.next(List.of(), Pipeline.FULL, true)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+        assertThat(planner.next(List.of(), null, true)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+    }
+
+    @Test
+    void notContinuedStillStartsWithCode() {
+        assertThat(planner.next(List.of(), Pipeline.FULL, false)).isEqualTo(new Execute(StepType.CODE, 0, NONE, false));
+    }
+
+    @Test
+    void continueSingleStartsWithPlaytest() {
+        assertThat(planner.next(List.of(), Pipeline.SINGLE, true)).isEqualTo(new Execute(StepType.PLAYTEST, 0, NONE, false));
+    }
+
+    @Test
+    void continueBlockingReviewThenFixThenReview() {
+        H h = new H().review(false);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.FIX, 1, REVIEW, false));
+        h.fix(REVIEW);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.REVIEW, 1, NONE, false));
+    }
+
+    @Test
+    void continueHasTheWholeReviewBudget() {
+        H h = new H().review(false).fix(REVIEW).review(false).fix(REVIEW);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.REVIEW, 2, NONE, false));
+        h.review(false);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.PLAYTEST, 2, NONE, false));
+    }
+
+    @Test
+    void continueHasTheWholePlaytestFixBudget() {
+        H h = new H().review(true).playtest(false);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.FIX, 1, PLAYTEST, false));
+        h.fix(PLAYTEST).playtest(false);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.FIX, 2, PLAYTEST, false));
+        h.fix(PLAYTEST).playtest(false);
+        PlanDecision d = planner.next(h.steps, Pipeline.FULL, true);
+        assertThat(d).isInstanceOf(Finish.class);
+        assertThat(((Finish) d).status()).isEqualTo(RunStatus.FAILED);
+    }
+
+    @Test
+    void continueCleanReviewThenPlaytestThenCommit() {
+        H h = new H().review(true);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.PLAYTEST, 0, NONE, false));
+        h.playtest(true);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void continueRunningReviewIsResumed() {
+        List<Step> h = new H().add(StepType.REVIEW, NONE, RUNNING, null).steps;
+        assertThat(planner.next(h, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, true));
+    }
 }

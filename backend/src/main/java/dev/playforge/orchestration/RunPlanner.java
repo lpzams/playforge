@@ -35,7 +35,18 @@ public final class RunPlanner {
      *                 is fixed, and a failed audit still commits. Null means FULL.
      */
     public PlanDecision next(List<Step> history, Pipeline pipeline) {
-        if (history.isEmpty()) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
+        return next(history, pipeline, false);
+    }
+
+    /**
+     * @param continued the run continues a failed run's uncommitted code: it skips CODE and starts with the
+     *                  first check (FULL: REVIEW round 0; SINGLE: PLAYTEST). Budgets count only this run's history.
+     */
+    public PlanDecision next(List<Step> history, Pipeline pipeline, boolean continued) {
+        if (history.isEmpty()) {
+            if (!continued) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
+            return exec(pipeline == Pipeline.SINGLE ? StepType.PLAYTEST : StepType.REVIEW, 0);
+        }
 
         Step last = history.getLast();
         if (last.getStatus() == StepStatus.RUNNING) {

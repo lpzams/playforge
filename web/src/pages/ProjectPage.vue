@@ -179,12 +179,26 @@ const retrying = ref(false);
 const retryError = ref('');
 watch(selectedRunId, () => { retryError.value = ''; });
 
-async function retry() {
+// Continue keeps the failed version's code and starts at the review: only when that code was written (a continued
+// version carried its code over) and not for a single-agent project. The server also checks the workspace.
+const continuable = computed(() => retryable.value && selected.value!.pipeline !== 'SINGLE'
+  && (selected.value!.continueOf != null
+    || selected.value!.steps.some((s) => s.type === 'CODE' && s.status === 'DONE')));
+/** For a run that kept a failed version's code: that version's number. */
+const continuedVersion = (r: RunView) => {
+  if (r.continueOf == null) return null;
+  const i = runs.value.findIndex((x) => x.id === r.continueOf);
+  return i < 0 ? null : i + 1;
+};
+
+async function retry(keepCode = false) {
   if (!selected.value) return;
   retrying.value = true;
   retryError.value = '';
   try {
-    const created = await api.retryRun(props.id, selected.value.id);
+    const created = keepCode
+      ? await api.continueRun(props.id, selected.value.id)
+      : await api.retryRun(props.id, selected.value.id);
     await load();
     selectedRunId.value = created.runId;
   } catch (e) {
@@ -410,6 +424,7 @@ onUnmounted(() => {
         :instruction="selected.instruction"
         :label="storyLabel(selected)"
         :restored-version="restoredVersion(selected)"
+        :continued-version="continuedVersion(selected)"
         :follow-up="runs.indexOf(selected) > 0"
         :single="selected.pipeline === 'SINGLE'"
         :markup-image="selected.markup ? api.markupImageUrl(selected.id) : null"
@@ -418,9 +433,12 @@ onUnmounted(() => {
         <div v-if="retryable" class="retry" data-test="retry-box">
           <p v-if="advice" class="advice" data-test="retry-advice">{{ advice }}</p>
           <div class="retry-actions">
-            <button type="button" class="pill tonal" data-test="retry" :disabled="retrying" @click="retry">重试这一版</button>
+            <button type="button" class="pill tonal" data-test="retry" :disabled="retrying" @click="retry()">重试这一版</button>
+            <button v-if="continuable" type="button" class="pill tonal" data-test="continue" :disabled="retrying"
+              @click="retry(true)">接着修（保留代码）</button>
             <button type="button" class="pill plain" data-test="rephrase" @click="rephrase">换个说法</button>
           </div>
+          <p v-if="continuable" class="muted continue-note" data-test="continue-note">不重写代码，从审查接着走</p>
           <p v-if="retryError" class="error-text" data-test="retry-error">{{ retryError }}</p>
         </div>
       </RunStory>
@@ -470,6 +488,7 @@ a.menu-item:hover { background: var(--surface); }
 .advice { margin: 0 0 10px; font-size: 14px; color: var(--text-2); }
 .retry-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .retry .error-text { margin: 8px 0 0; }
+.continue-note { margin: 8px 0 0; font-size: 13px; }
 .page-error { max-width: 1100px; margin: 48px auto; padding: 0 24px; }
 @media (max-width: 760px) {
   .game-head { flex-direction: column; align-items: stretch; gap: 12px; }

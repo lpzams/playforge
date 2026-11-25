@@ -157,6 +157,26 @@ class GitWorkspaceTest {
     }
 
     @Test
+    void hasUncommittedChangesSeesEditsAndUntrackedButNotIgnored() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            assertThat(ws.hasUncommittedChanges()).isFalse();
+            Files.writeString(dir.resolve("a.txt"), "hello");
+            assertThat(ws.hasUncommittedChanges()).isTrue(); // no commit yet: any file counts
+            Files.writeString(dir.resolve(".gitignore"), "node_modules/\n");
+            ws.commitAll("first");
+            assertThat(ws.hasUncommittedChanges()).isFalse();
+            Files.createDirectories(dir.resolve("node_modules"));
+            Files.writeString(dir.resolve("node_modules/dep.js"), "x");
+            assertThat(ws.hasUncommittedChanges()).isFalse();
+            Files.writeString(dir.resolve("a.txt"), "changed");
+            assertThat(ws.hasUncommittedChanges()).isTrue();
+            ws.commitAll("second");
+            Files.writeString(dir.resolve("new.js"), "x");
+            assertThat(ws.hasUncommittedChanges()).isTrue();
+        }
+    }
+
+    @Test
     void discardWithoutHeadRemovesUntracked() throws Exception {
         try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
             Files.writeString(dir.resolve("leftover.js"), "x");
