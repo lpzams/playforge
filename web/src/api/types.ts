@@ -33,8 +33,10 @@ export interface RunView {
   /** Can be brought back in seconds: succeeded, archived, and not the version being played now. */
   restorable: boolean;
   pipeline: Pipeline;
-  /** Continued this failed run with the code it left (no CODE step: starts at the review); otherwise null. */
+  /** Continued this failed run with the code it left (no CODE step: starts at the review, unless continueCode); otherwise null. */
   continueOf?: number | null;
+  /** With continueOf: that run never finished its code, so this one wrote on from it ("接着写", starts with CODE). */
+  continueCode?: boolean;
   /** Areas the player marked on a screenshot for this request (image at /api/runs/{id}/markup.png). */
   markup?: { canvas: { width: number; height: number }; boxes: { x: number; y: number; w: number; h: number }[] } | null;
 }

@@ -254,6 +254,15 @@ describe('story', () => {
     expect(s.entries[1].lines).toEqual(['审查通过，没有发现问题。']);
   });
 
+  it('a version that writes on from unfinished code says so, then writes code', () => {
+    const s = buildStory([ev('RUN_STARTED', { resumed: false, continueOf: 6, continueCode: true }, 0),
+      step('CODE', 1), ev('FILE_CHANGED', { path: 'src/boss.js' }, 4, 'claude'), ev('STEP_FINISHED', { status: 'DONE' }, 20)],
+    { previewBase: null, followUp: true, continuedVersion: 2, continuedCode: true });
+    expect(s.entries[0].actor).toBe('Git');
+    expect(s.entries[0].lines).toEqual(['接着第 2 版没写完的代码继续写，没有从头重写。']);
+    expect(s.entries[1].actor).toBe('Claude');
+  });
+
   it('a step cut short by cancelling is not told as done', () => {
     const s = buildStory([step('CODE', 0), ev('FILE_CHANGED', { path: 'src/a.js' }, 4, 'claude'),
       ev('RUN_FINISHED', { status: 'CANCELLED', reason: 'cancelled' }, 10)], { previewBase: null, followUp: true });

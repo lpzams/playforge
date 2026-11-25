@@ -14,13 +14,15 @@ const props = defineProps<{
   restoredVersion?: number | null;
   /** For a run that kept a failed version's code ("接着修"): that version's number. */
   continuedVersion?: number | null;
+  /** With continuedVersion: that version never finished its code, so this run wrote on from it ("接着写"). */
+  continuedCode?: boolean;
   /** A single-agent (control group) run: its playtest only records. */
   single?: boolean;
 }>();
 
 const story = computed(() => buildStory(props.events,
   { previewBase: props.previewBase, followUp: props.followUp, restoredVersion: props.restoredVersion, single: props.single,
-    continuedVersion: props.continuedVersion }));
+    continuedVersion: props.continuedVersion, continuedCode: props.continuedCode }));
 
 // Time and tokens: the clock ticks while the version is still being made.
 const now = ref(Date.now());
