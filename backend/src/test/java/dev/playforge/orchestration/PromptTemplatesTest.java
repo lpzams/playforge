@@ -66,6 +66,36 @@ class PromptTemplatesTest {
                 .contains("Simplified Chinese");
     }
 
+    /**
+     * A playthrough script asserted "the player dies and the end screen shows" after standing still; it waited longer
+     * than t.waitFor allows. The player must know the limit and not assert on luck.
+     */
+    @Test
+    void playerPromptStatesTheWaitLimitAndForbidsAssertingOnLuck() {
+        String p = PromptTemplates.player("x");
+        assertThat(p).contains("at most 15000 ms").contains("chance");
+    }
+
+    /**
+     * Told only "ai-play: 玩家血量耗尽后应进入结算页", the fixer guessed and added a mechanic (larvae swarm a player who
+     * stays in a calm room) so that the script's idle player would die. The fixer now sees the script and its log and
+     * is told not to change the design to satisfy a test.
+     */
+    @Test
+    void fixFromPlaytestShowsTheAiScriptAndForbidsBendingTheDesign() {
+        String p = PromptTemplates.fixFromPlaytest("蛊巢", List.of("ai-play: 玩家血量耗尽后应进入结算页"),
+                "export default async function play(t) { await t.waitFor(s => s.status === 'gameover', 25000); }",
+                List.of("resonances: 蚀骨"));
+        assertThat(p).contains("ai-play: 玩家血量耗尽后应进入结算页")
+                .contains("t.waitFor(s => s.status === 'gameover', 25000)")
+                .contains("resonances: 蚀骨")
+                .contains("Do not add, remove or retune game mechanics")
+                .contains("the script is wrong");
+        // Without an AI playthrough (hard checks only) the prompt has no script section.
+        assertThat(PromptTemplates.fixFromPlaytest("x", List.of("action:left: ..."), null, List.of()))
+                .doesNotContain("Playthrough script");
+    }
+
     @Test
     void judgePromptListsScreenshotsAndAsksForChineseJson() {
         String p = PromptTemplates.judge("躲陨石",

@@ -317,9 +317,17 @@ public class RunOrchestrator {
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }
             case FIX -> {
-                String prompt = step.getTrigger() == StepTrigger.PLAYTEST
-                        ? PromptTemplates.fixFromPlaytest(instruction, read(lastDone(history, StepType.PLAYTEST), PlaytestReport.class).failures())
-                        : PromptTemplates.fixFromReview(instruction, read(lastDone(history, StepType.REVIEW), ReviewReport.class).blockers());
+                String prompt;
+                if (step.getTrigger() == StepTrigger.PLAYTEST) {
+                    PlaytestReport report = read(lastDone(history, StepType.PLAYTEST), PlaytestReport.class);
+                    // The AI playthrough's script and log, so the fixer sees what was tested instead of guessing.
+                    Map<?, ?> aiPlay = report.details() != null && report.details().get("aiPlay") instanceof Map<?, ?> m ? m : Map.of();
+                    String script = aiPlay.get("script") instanceof String s ? s : null;
+                    List<String> log = aiPlay.get("log") instanceof List<?> l ? l.stream().map(String::valueOf).toList() : List.of();
+                    prompt = PromptTemplates.fixFromPlaytest(instruction, report.failures(), script, log);
+                } else {
+                    prompt = PromptTemplates.fixFromReview(instruction, read(lastDone(history, StepType.REVIEW), ReviewReport.class).blockers());
+                }
                 AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, prompt));
                 ctx.sandbox().syncOut(ctx.hostDir());
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));

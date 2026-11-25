@@ -32,7 +32,9 @@ const t = Object.freeze({
     const end = Date.now() + Math.min(Number(ms) || 0, 15_000);
     while (Date.now() < end) {
       try { if (predicate(await call('state'))) return true; } catch { /* keep polling */ }
-      await new Promise((r) => setTimeout(r, 50));
+      // 200 ms, not 50: every poll is a page.evaluate, and polling that fast slowed a 2-CPU sandbox's game to about
+      // half speed (a boss-fight death took over 15 s instead of 9, so "dies and the end screen shows" failed).
+      await new Promise((r) => setTimeout(r, 200));
     }
     return false;
   },

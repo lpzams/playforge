@@ -122,7 +122,44 @@ public final class PromptTemplates {
     }
 
     public static String fixFromPlaytest(String instruction, List<String> failures) {
+        return fixFromPlaytest(instruction, failures, null, List.of());
+    }
+
+    /** Largest playthrough script quoted to the fixer. */
+    static final int MAX_SCRIPT_CHARS = 12_000;
+
+    /**
+     * @param aiScript the AI playthrough script whose assertions produced the "ai-play:" failures (null when the AI
+     *                 player did not run): the fixer sees what was actually tested instead of guessing
+     * @param aiLog    what that script logged
+     */
+    public static String fixFromPlaytest(String instruction, List<String> failures, String aiScript, List<String> aiLog) {
         String list = failures.stream().map(f -> "- " + f).collect(Collectors.joining("\n"));
+        String script = "";
+        if (aiScript != null && !aiScript.isBlank() && failures.stream().anyMatch(f -> f.startsWith("ai-play:"))) {
+            String code = aiScript.length() > MAX_SCRIPT_CHARS ? aiScript.substring(0, MAX_SCRIPT_CHARS) + "\n// [truncated]" : aiScript;
+            String logLines = aiLog == null || aiLog.isEmpty() ? "- (none)"
+                    : aiLog.stream().map(l -> "- " + l).collect(Collectors.joining("\n"));
+            script = """
+
+                    Failures starting with "ai-play:" are assertions of this playthrough script, written by another AI
+                    from your code and run against your build while the harness reads the state between steps
+                    (t.waitFor waits at most 15000 ms whatever it asks for).
+
+                    Playthrough script:
+                    ```js
+                    %s
+                    ```
+                    Its log:
+                    %s
+
+                    Read the script before changing anything. Fix real bugs in the game.
+                    Do not add, remove or retune game mechanics only so that the script passes (for example spawning
+                    enemies so that an idle player dies, or pushing the player so that a movement shows up): the game
+                    must stay as the request designed it. If the script is wrong or depends on chance, leave the game
+                    as designed and say so in your reply, naming the assertion.
+                    """.formatted(code, logLines);
+        }
         return """
                 An automated playtest of the game you are building failed.
 
@@ -133,10 +170,10 @@ public final class PromptTemplates {
 
                 Playtest failures:
                 %s
-
+                %s
                 %s
                 Find the cause of each failure and fix it with targeted changes.
-                """.formatted(instruction, list, GAME_RULES);
+                """.formatted(instruction, list, script, GAME_RULES);
     }
 
     public static String review(String instruction, String diff) {
@@ -185,7 +222,8 @@ public final class PromptTemplates {
                   // await t.start(); await t.restart();
                   // await t.press(keys, ms)      hold KeyboardEvent.code keys ('ArrowLeft' or ['Space']), default 150 ms
                   // await t.down(keys); await t.up(keys); await t.wait(ms)
-                  // await t.waitFor(state => boolean, ms)  -> true if it became true within ms (default 3000)
+                  // await t.waitFor(state => boolean, ms)  -> true if it became true within ms (default 3000,
+                  //                                          at most 15000 ms: longer asks are cut to 15000)
                   // t.expect(condition, message) records an assertion; the message says what SHOULD happen
                   // await t.shot(label)          screenshot (at most 4): take them at interesting moments
                   // t.log(message)
@@ -194,6 +232,8 @@ public final class PromptTemplates {
                 Rules:
                 - Assert only what the request asks for or what any game of this kind must do. Prefer
                   t.waitFor with generous timeouts over fixed waits; never assert exact timings or positions.
+                - Do not assert on chance: an outcome that only happens if enemies happen to hit an idle player (dying,
+                  losing a heart) is not a check of the game. Make it happen with the controls, or leave it out.
                 - Write 3 to 8 assertions; write each message as a short sentence in Simplified Chinese that says
                   what should happen (for example "按 → 键后篮子向右移动").
                 - Finish within 40 seconds. Do not import anything and do not touch the DOM.
