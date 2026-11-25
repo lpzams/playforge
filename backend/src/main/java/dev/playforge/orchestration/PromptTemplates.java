@@ -241,6 +241,43 @@ public final class PromptTemplates {
                 """.formatted(instruction, diff.isBlank() ? "(no changes)" : truncateDiff(diff));
     }
 
+    /**
+     * A later review round, after a fix. Reviewing everything again found new, ever finer details each round on big
+     * games (7 → 3 → 4 blockers) and never converged; this round checks the previous blockers and what the fix broke.
+     * New findings that do not break the game are reported as suggestions, so the loop ends.
+     */
+    public static String reReview(String instruction, String diff, List<ReviewIssue> previousBlockers) {
+        String previous = previousBlockers.isEmpty() ? "- (none)" : previousBlockers.stream()
+                .map(i -> "- " + (i.file() == null ? "" : i.file() + (i.line() == null ? "" : ":" + i.line()) + " ") + i.message())
+                .collect(Collectors.joining("\n"));
+        return """
+                You are re-reviewing a small browser game after the developer fixed the blockers of the previous
+                review. Do not modify any files.
+
+                Original request (verbatim):
+                <<<
+                %s
+                >>>
+
+                Blockers of the previous review:
+                %s
+
+                Changes so far (unified diff):
+                %s
+
+                Check, in this order:
+                1. Each previous blocker: was it fixed? Report one that was not fixed (or only partly) as a BLOCKER.
+                2. Did the fix introduce a regression (something that worked before and is broken now)? BLOCKER.
+                3. Anything else is new: report it as a BLOCKER only if the game crashes or cannot be played, a
+                   feature the request asks for is missing entirely, or window.__GAME_PROBE__ is missing/wrong;
+                   every other new finding (edge cases, timing details, polish) is a SUGGESTION.
+
+                Reply with ONLY this JSON (no other text):
+                {"issues":[{"severity":"BLOCKER|SUGGESTION","file":"path","line":123,"message":"..."}]}
+                Return {"issues":[]} when there is nothing to report.
+                """.formatted(instruction, previous, diff.isBlank() ? "(no changes)" : truncateDiff(diff));
+    }
+
     /** The AI player: reads the game and writes a playthrough that the harness runs and records. */
     public static String player(String instruction) {
         return """
