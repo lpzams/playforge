@@ -23,8 +23,9 @@ playforge:
   orchestration:
     max-review-rounds: 3
     max-playtest-fixes: 2
-    step-timeout: 10m
-    run-timeout: 30m
+    # A 3D voxel roguelike took over 10 minutes just to write; small 2D games take 1–3.
+    step-timeout: 20m
+    run-timeout: 60m
     max-engine-retries: 3
     retry-base-delay: 30s
   engines:
