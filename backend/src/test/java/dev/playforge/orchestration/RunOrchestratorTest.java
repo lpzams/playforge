@@ -124,6 +124,10 @@ class RunOrchestratorTest {
         assertThat(stepTypes(run)).containsExactly(StepType.CODE, StepType.REVIEW, StepType.FIX, StepType.REVIEW,
                 StepType.PLAYTEST, StepType.COMMIT);
         assertThat(scriptedCoder.calls.get(1).prompt()).contains("missing restart");
+        // The first review looks at everything; the one after the fix checks that blocker and regressions.
+        assertThat(scriptedReviewer.calls.get(0).prompt()).doesNotContain("Blockers of the previous review");
+        assertThat(scriptedReviewer.calls.get(1).prompt()).contains("Blockers of the previous review")
+                .contains("main.js missing restart").contains("was it fixed");
     }
 
     @Test

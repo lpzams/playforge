@@ -356,7 +356,12 @@ public class RunOrchestrator {
             }
             case REVIEW -> {
                 String diff = ctx.git().diffWorkingTree(ctx.baseCommit());
-                AgentResult r = callEngine(ctx, engines.reviewer(), AgentRole.REVIEWER, PromptTemplates.review(instruction, diff));
+                // After a fix (FULL), the next review checks the previous blockers and regressions instead of starting
+                // over: full re-reviews of big games kept finding new details (7 → 3 → 4) and never converged.
+                ReviewReport previous = step.getRound() > 0 && ctx.run().getPipeline() != Pipeline.SINGLE ? previousReview(history) : null;
+                String reviewPrompt = previous == null ? PromptTemplates.review(instruction, diff)
+                        : PromptTemplates.reReview(instruction, diff, previous.blockers());
+                AgentResult r = callEngine(ctx, engines.reviewer(), AgentRole.REVIEWER, reviewPrompt);
                 // The reviewer CLI can't be made read-only inside a container: discard anything it changed.
                 ctx.sandbox().syncIn(ctx.hostDir());
                 ReviewReport report = ReviewParser.parse(r.finalText());
@@ -672,6 +677,15 @@ public class RunOrchestrator {
         exportFailed.remove(runId);
         store.finishRun(runId, status, reason, commit);
         events.publish(runId, RunEventType.RUN_FINISHED, SYSTEM, mapOf("status", status, "reason", reason, "commit", commit));
+    }
+
+    /** The latest completed review of this run, or null when there is none (then the review starts afresh). */
+    private ReviewReport previousReview(List<Step> history) {
+        for (int i = history.size() - 1; i >= 0; i--) {
+            Step s = history.get(i);
+            if (s.getType() == StepType.REVIEW && s.getStatus() == StepStatus.DONE) return read(s, ReviewReport.class);
+        }
+        return null;
     }
 
     private static Step lastDone(List<Step> history, StepType type) {

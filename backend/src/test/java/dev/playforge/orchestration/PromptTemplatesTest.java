@@ -9,6 +9,21 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class PromptTemplatesTest {
 
+    /**
+     * Each full re-review of a big game found new details (7 → 3 → 4 blockers) and never converged. A re-review checks
+     * the previous blockers and regressions; other new findings are suggestions unless they break the game.
+     */
+    @Test
+    void reReviewChecksThePreviousBlockersAndOnlyEscalatesWhatBreaksTheGame() {
+        var previous = List.of(new dev.playforge.review.ReviewIssue(dev.playforge.review.Severity.BLOCKER, "src/game.js", 12,
+                "Bombs vanish when leaving a room"));
+        String p = PromptTemplates.reReview("蛊途", "+x", previous);
+        assertThat(p).contains("Bombs vanish when leaving a room").contains("src/game.js:12")
+                .contains("was it fixed").contains("regression")
+                .contains("SUGGESTION").contains("crashes");
+        assertThat(p).contains("{\"issues\":[");
+    }
+
     @Test
     void reviewTruncatesHugeDiff() {
         String review = PromptTemplates.review("p", "+x\n".repeat(100_000));
