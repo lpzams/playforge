@@ -27,6 +27,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -262,6 +263,44 @@ class RunOrchestratorTest {
         assertThat(second.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
         assertThat(scriptedReviewer.calls.getLast().prompt()).doesNotContain("leftover.js");
         assertThat(props.workspaceDir().resolve(first.getProjectId()).resolve("leftover.js")).doesNotExist();
+    }
+
+    @Test
+    void continuedRunKeepsTheFailedRunsCodeAndStartsAtTheReview() throws Exception {
+        Run first = execute(newRun()); // committed baseline
+        int coderCalls = scriptedCoder.calls.size();
+        Path ws = props.workspaceDir().resolve(first.getProjectId());
+        Files.writeString(ws.resolve("kept.js"), "the failed run's code");
+        Run failed = store.createRun(first.getProjectId(), "加个 Boss");
+        store.finishRun(failed.getId(), RunStatus.FAILED, "REVIEW step failed", null);
+
+        Run continued = execute(store.createRun(first.getProjectId(), "加个 Boss", null,
+                dev.playforge.run.Pipeline.FULL, failed.getId()));
+
+        assertThat(continued.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(stepTypes(continued)).containsExactly(StepType.REVIEW, StepType.PLAYTEST, StepType.COMMIT);
+        assertThat(scriptedCoder.calls).hasSize(coderCalls); // no CODE: nothing rewritten
+        assertThat(scriptedReviewer.calls.getLast().prompt()).contains("kept.js"); // diff against HEAD shows the kept code
+        assertThat(continued.getBaseCommit()).isEqualTo(first.getResultCommit());
+        assertThat(ws.resolve("kept.js")).exists();
+        try (GitWorkspace git = GitWorkspace.openOrInit(ws)) {
+            assertThat(git.hasUncommittedChanges()).isFalse();
+            assertThat(git.head().orElseThrow()).isEqualTo(continued.getResultCommit()).isNotEqualTo(first.getResultCommit());
+        }
+    }
+
+    @Test
+    void continuedRunFixesWhatItsReviewFinds() throws Exception {
+        Run first = execute(newRun());
+        Files.writeString(props.workspaceDir().resolve(first.getProjectId()).resolve("kept.js"), "code");
+        scriptedReviewer.script.add((r, s, k, c) -> text(BLOCKER));
+        Run continued = execute(store.createRun(first.getProjectId(), "加个 Boss", null,
+                dev.playforge.run.Pipeline.FULL, first.getId()));
+
+        assertThat(continued.getStatus()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(stepTypes(continued)).containsExactly(StepType.REVIEW, StepType.FIX, StepType.REVIEW,
+                StepType.PLAYTEST, StepType.COMMIT);
+        assertThat(scriptedCoder.calls.getLast().prompt()).contains("missing restart");
     }
 
     @Test

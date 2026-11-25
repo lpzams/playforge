@@ -525,6 +525,81 @@ describe('ProjectPage', () => {
       await flushPromises();
       expect(busy.find('[data-test="retry"]').exists()).toBe(false);
     });
+
+    describe('continue (keep the code)', () => {
+      const codeDone = [{ id: 1, type: 'CODE' as const, round: 0, trigger: 'NONE' as const, status: 'DONE' as const, ok: null },
+        { id: 2, type: 'REVIEW' as const, round: 0, trigger: 'NONE' as const, status: 'FAILED' as const, ok: null }];
+      const coded = (extra: Partial<RunView> = {}) => failed({ error: 'REVIEW step failed: usage limit', steps: codeDone, ...extra });
+
+      it('is offered on the latest failed version whose code was written, with a short note', async () => {
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), coded()], true))]]);
+        const w = await mountPage();
+        expect(w.find('[data-test="continue"]').text()).toBe('接着修（保留代码）');
+        expect(w.find('[data-test="continue-note"]').text()).toBe('不重写代码，从审查接着走');
+        expect(w.find('[data-test="retry"]').exists()).toBe(true);
+      });
+
+      it('is offered on a cancelled one and on a failed continued one (its code was carried over)', async () => {
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), coded({ status: 'CANCELLED' })], true))]]);
+        expect((await mountPage()).find('[data-test="continue"]').exists()).toBe(true);
+
+        const again = failed({ id: 7, continueOf: 6, steps: [codeDone[1]] });
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), coded(), again], true))]]);
+        expect((await mountPage()).find('[data-test="continue"]').exists()).toBe(true);
+      });
+
+      it('is not offered when the code was never finished, on an older version, or for a single-agent project', async () => {
+        const codeFailed = [{ ...codeDone[0], status: 'FAILED' as const }];
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([run(5, 'SUCCEEDED'), failed({ steps: codeFailed })], true))]]);
+        const w = await mountPage();
+        expect(w.find('[data-test="retry"]').exists()).toBe(true);
+        expect(w.find('[data-test="continue"]').exists()).toBe(false);
+
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([coded({ id: 5 }), run(6, 'FAILED')], true))]]);
+        const older = await mountPage();
+        await older.findAll('[data-test="run"]')[0].trigger('click');
+        await flushPromises();
+        expect(older.find('[data-test="continue"]').exists()).toBe(false);
+
+        stubApi([['GET', /\/api\/projects\/abcdefghijkl$/, () =>
+          json(project([run(5, 'SUCCEEDED', '躲陨石', { pipeline: 'SINGLE' }), coded({ pipeline: 'SINGLE' })], true, 'SINGLE'))]]);
+        const single = await mountPage();
+        expect(single.find('[data-test="retry"]').exists()).toBe(true);
+        expect(single.find('[data-test="continue"]').exists()).toBe(false);
+      });
+
+      it('posts to continue, then follows the new version, whose story says it kept the code', async () => {
+        let continued = false;
+        const fetchMock = stubApi([
+          ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project(continued
+            ? [run(5, 'SUCCEEDED'), coded(), run(7, 'QUEUED', '加个最高分', { continueOf: 6 })]
+            : [run(5, 'SUCCEEDED'), coded()], true))],
+          ['POST', /\/api\/projects\/abcdefghijkl\/runs\/6\/continue$/, () => { continued = true; return json({ projectId: ID, runId: 7 }, 201); }],
+        ]);
+        const w = await mountPage();
+        await w.find('[data-test="continue"]').trigger('click');
+        await flushPromises();
+
+        expect(fetchMock.mock.calls.some(([url, init]) =>
+          url === '/api/projects/abcdefghijkl/runs/6/continue' && init?.method === 'POST')).toBe(true);
+        expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/retry'))).toBe(false);
+        expect(lastSource().url).toBe('/api/runs/7/events');
+        expect(w.find('[data-test="run"][aria-pressed="true"]').text()).toBe('第 3 版（生成中）');
+        expect(w.find('[data-test="continue"]').exists()).toBe(false);
+        expect(w.find('[data-test="story-entry"]').text()).toContain('接着第 2 版的代码继续修，没有重写代码。');
+      });
+
+      it('shows why a continue was refused', async () => {
+        stubApi([
+          ['GET', /\/api\/projects\/abcdefghijkl$/, () => json(project([coded()]))],
+          ['POST', /\/continue$/, () => json({ error: '工作区里没有这一版留下的改动，没东西可接着修，可以重试' }, 409)],
+        ]);
+        const w = await mountPage();
+        await w.find('[data-test="continue"]').trigger('click');
+        await flushPromises();
+        expect(w.find('[data-test="retry-error"]').text()).toBe('工作区里没有这一版留下的改动，没东西可接着修，可以重试');
+      });
+    });
   });
 
   it('shows time and tokens under the request, and only time without USAGE', async () => {

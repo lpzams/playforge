@@ -29,4 +29,6 @@ public class Run {
     private Long restoredFrom;
     /** FULL for rows written before P10 (column default). */
     private Pipeline pipeline;
+    /** A run that kept this (failed or cancelled) run's uncommitted code and started at the review; otherwise null. */
+    private Long continueOf;
 }

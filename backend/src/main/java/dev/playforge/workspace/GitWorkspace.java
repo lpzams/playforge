@@ -240,6 +240,18 @@ public final class GitWorkspace implements AutoCloseable {
         }
     }
 
+    /**
+     * Whether the working tree differs from HEAD: modified, deleted or untracked (non-ignored) files. Without any
+     * commit, any non-ignored file counts.
+     */
+    public boolean hasUncommittedChanges() {
+        try {
+            return !git.status().call().isClean();
+        } catch (GitAPIException e) {
+            throw new IllegalStateException("git status failed", e);
+        }
+    }
+
     /** Receives one file of a commit's tree. */
     @FunctionalInterface
     public interface TreeFileVisitor {

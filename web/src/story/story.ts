@@ -143,11 +143,14 @@ const arr =<T>(v: unknown) => (Array.isArray(v) ? (v as T[]) : []);
  * @param previewBase where the latest build is served ("/preview/<id>/"), for the AI player's screenshots;
  *                    null for older versions, whose screenshots were replaced by the latest build's
  * @param opts.restoredVersion for a RESTORE run, the number of the version it brought back
+ * @param opts.continuedVersion for a run that kept a failed version's code ("接着修"): that version's number. It
+ *                    has no CODE step, so the story says where its code came from before the first review.
  * @param opts.single a single-agent (control group) run: no review or fix, the playtest only records. The
  *                    PLAYTEST_RESULT event's reportOnly flag says the same for replays without the run.
  */
 export function buildStory(
-  events: RunEvent[], opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean },
+  events: RunEvent[],
+  opts: { previewBase: string | null; followUp?: boolean; restoredVersion?: number | null; single?: boolean; continuedVersion?: number | null },
 ): Story {
   const segs = segmentsOf(events);
   const finishedEvent = events.find((e) => e.type === 'RUN_FINISHED');
@@ -164,6 +167,13 @@ export function buildStory(
     };
   }
   const entries: Entry[] = [];
+  if (opts.continuedVersion != null) {
+    entries.push({
+      key: 'continue', actor: 'Git', cls: 'git', mono: 'G', running: false, time: '',
+      lines: [`接着第 ${opts.continuedVersion} 版的代码继续修，没有重写代码。`],
+      quotes: [], failures: [], checks: '', ai: null, hints: [], blocked: '',
+    });
+  }
   let reviews = 0;
   let note: string | null = null;
   // The screenshots on disk are those of the build's last playthrough; earlier rounds were overwritten.

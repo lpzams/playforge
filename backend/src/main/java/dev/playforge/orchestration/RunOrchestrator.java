@@ -136,10 +136,12 @@ public class RunOrchestrator {
         Path hostDir = props.workspaceDir().resolve(run.getProjectId());
         try (GitWorkspace git = GitWorkspace.openOrInit(hostDir)) {
             boolean resumed = run.getStartedAt() != null;
-            if (!resumed) git.discardUncommittedChanges(); // drop leftovers of an earlier failed/cancelled run
+            boolean continued = run.getContinueOf() != null;
+            // Drop leftovers of an earlier failed/cancelled run, unless this run is meant to continue from them.
+            if (!resumed && !continued) git.discardUncommittedChanges();
             String base = resumed ? run.getBaseCommit() : git.head().orElse(null);
             if (!resumed) store.markRunStarted(runId, base);
-            events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base));
+            events.publish(runId, RunEventType.RUN_STARTED, SYSTEM, mapOf("resumed", resumed, "baseCommit", base, "continueOf", run.getContinueOf()));
 
             Instant execStart = Instant.now();
             for (int replacements = 0; ; replacements++) {
@@ -244,7 +246,7 @@ public class RunOrchestrator {
         long runId = ctx.run().getId();
         while (true) {
             List<Step> history = store.listSteps(runId);
-            PlanDecision decision = planner.next(history, ctx.run().getPipeline());
+            PlanDecision decision = planner.next(history, ctx.run().getPipeline(), ctx.run().getContinueOf() != null);
             if (decision instanceof Finish f) {
                 String commit = f.status() == RunStatus.SUCCEEDED ? ctx.git().head().orElse(null) : null;
                 if (f.status() == RunStatus.SUCCEEDED) archivePreview(ctx);
