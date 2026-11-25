@@ -61,8 +61,11 @@ public final class PromptTemplates {
             - Style the HUD and the start / game-over screens: readable type, the palette, a clear call to action.
             - Keep it light: the game must stay smooth and the canvas must not be blank at any moment.
             - When the request asks for a 3D, voxel, isometric or miniature (diorama) look, build the world with
-              src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the isometric camera,
-              sun and soft shadows, bloom and the tilt-shift blur; textures()/materials() give pixel-art block
+              src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the camera,
+              sun and soft shadows, bloom and the tilt-shift blur. Keep its default front camera for any game the
+              player steers (movement keys then match screen directions); camera: 'iso' (the diagonal diorama
+              view) only for scenes to look at or manage, never for direct control. Keep the tilt-shift light and
+              the play area unblurred and clear of the HUD. textures()/materials() give pixel-art block
               textures; Blocks batches static blocks (rooms, terrain, props) into a few draw calls; voxelFigure,
               voxelTree and voxelWater are starting points for characters, plants and water. Build characters,
               enemies and props from several small blocks with their own colours and details, not single cubes.

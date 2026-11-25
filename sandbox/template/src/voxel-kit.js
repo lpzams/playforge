@@ -5,7 +5,7 @@
 //
 //   import * as THREE from 'three';
 //   import { createStage, textures, materials, Blocks, voxelTree, voxelFigure } from './voxel-kit.js';
-//   const stage = createStage({ canvas, view: 9 });          // isometric camera, lights, bloom, tilt-shift
+//   const stage = createStage({ canvas, view: 9 });          // front camera (or camera: 'iso'), lights, bloom, tilt-shift
 //   const tex = textures(42);                                  // seeded pixel textures: grass, sand, stone, wood...
 //   const mat = materials(tex);                                // matching materials
 //   const blocks = new Blocks(stage.scene);                    // many static blocks -> one draw call per material
@@ -222,15 +222,27 @@ function tiltShiftPass(horizontal, width, height, focus, spread) {
   });
 }
 
+/** Camera directions (offset from the point looked at). */
+export const CAMERAS = {
+  // From the front, tilted down about 40°: the room is square on screen and "up" on the keyboard is up on the screen.
+  // The right view for anything the player steers (shooters, dungeons, platform-ish games).
+  front: [0, 14, 17],
+  // From the front-right corner: the classic isometric diorama. Lovely to look at, but WASD then moves diagonally on
+  // screen — a twin-stick game with this view felt "strange and uncomfortable" to its player. Use it for scenes to
+  // admire or manage (towns, farms, builders), not for direct control.
+  iso: [30, 26, 30],
+};
+
 /**
- * Scene, isometric orthographic camera, sun + sky light with soft shadows, bloom and tilt-shift. `view` is half the
- * visible height in blocks (smaller = closer). Returns { scene, camera, renderer, sun, render(dt), follow(pos),
- * screenOf(vec3) } — screenOf gives canvas pixel coordinates for HUD labels drawn over the 3D view.
+ * Scene, orthographic camera, sun + sky light with soft shadows, bloom and tilt-shift. `view` is half the visible
+ * height in blocks (smaller = closer); `camera` is 'front' (default, for games the player steers) or 'iso' (a
+ * diorama to look at). Returns { scene, camera, renderer, sun, render(dt), follow(pos), screenOf(vec3) } — screenOf
+ * gives canvas pixel coordinates for HUD labels drawn over the 3D view.
  */
 export function createStage({
   canvas, width = canvas.width, height = canvas.height, view = 9, background = '#2d79c7', fog = null,
   sunColor = '#fff1d6', sunIntensity = 2.4, sky = '#dff1ff', ground = '#5d7d4a', ambient = 1.1,
-  bloom = 0.35, tiltShift = { focus: 0.47, spread: 0.28 }, shadows = true, shadowSize = 1024,
+  bloom = 0.35, tiltShift = { focus: 0.5, spread: 0.32 }, shadows = true, shadowSize = 1024, camera: angle = 'front',
 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
   // Without a GPU (the automated playtest's browser renders WebGL in software) a full-quality frame took ~0.5 s:
@@ -252,7 +264,7 @@ export function createStage({
 
   const aspect = width / height;
   const camera = new THREE.OrthographicCamera(-view * aspect, view * aspect, view, -view, 0.1, 400);
-  const offset = new THREE.Vector3(30, 26, 30); // isometric-ish angle from the front right
+  const offset = new THREE.Vector3(...(CAMERAS[angle] || CAMERAS.front));
   const target = new THREE.Vector3();
   camera.position.copy(offset);
   camera.lookAt(target);
