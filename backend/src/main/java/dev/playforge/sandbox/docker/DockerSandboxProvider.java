@@ -39,7 +39,7 @@ public class DockerSandboxProvider implements SandboxProvider {
                 ? List.of(new DockerRunSpec.Mount(Path.of(config.codexAuthFile()).toAbsolutePath().toString(), CODEX_AUTH_TARGET))
                 : List.of();
         DockerRunSpec spec = new DockerRunSpec(config.image(),
-                Map.of("CLAUDE_CODE_OAUTH_TOKEN", "PLAYFORGE_CLAUDE_TOKEN"), mounts, "2", "4g", 512,
+                Map.of("CLAUDE_CODE_OAUTH_TOKEN", "PLAYFORGE_CLAUDE_TOKEN"), mounts, config.cpusOrDefault(), "4g", 512,
                 Map.of(POOL_LABEL, "app"));
         if (config.egressEnabled()) {
             PlayforgeProperties.Egress e = config.egress();

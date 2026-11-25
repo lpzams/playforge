@@ -46,9 +46,18 @@ public record PlayforgeProperties(String workspaceRoot, Orchestration orchestrat
      * @param provider       {@code local} (host directory, demo engines) or {@code docker}
      * @param codexAuthFile  host path of Codex credentials, mounted read-only when it exists
      * @param egress         outbound network of docker sandboxes (allow list through a gateway)
+     * @param cpus           CPU limit of each sandbox container ({@code docker run --cpus}); null means 6
      */
     public record SandboxConfig(String provider, String image, int poolSize, Duration acquireTimeout,
-                                String codexAuthFile, String dockerCommand, Egress egress) {
+                                String codexAuthFile, String dockerCommand, Egress egress, String cpus) {
+
+        /**
+         * The playtest browser renders WebGL in software: a 3D voxel game ran at 1–2 frames per second on 2 CPUs
+         * and its screenshots timed out; 6 CPUs (with the kit's software-rendering mode) gave about 17.
+         */
+        public String cpusOrDefault() {
+            return cpus == null || cpus.isBlank() ? "6" : cpus.trim();
+        }
 
         /** On unless explicitly disabled. */
         public boolean egressEnabled() {

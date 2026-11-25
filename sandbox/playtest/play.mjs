@@ -15,6 +15,7 @@ const TOTAL_MS = 80_000;
 const PLAY_MS = 45_000;
 const PROBE_MS = 10_000;
 const STEP_MS = 5_000;
+const SHOT_MS = 20_000;
 const MAX_SCRIPT_SHOTS = 4;
 const MAX_ASSERTIONS = 30;
 const MAX_LOG = 50;
@@ -126,7 +127,8 @@ async function main() {
       }
       const safe = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'shot';
       const file = `playtest/${String(++shotNo).padStart(2, '0')}-${safe}.png`;
-      await withTimeout(target.screenshot({ path: path.join(dist, file), timeout: STEP_MS }), STEP_MS, 'screenshot');
+      // A WebGL game renders in software here: give its screenshots time.
+      await withTimeout(target.screenshot({ path: path.join(dist, file), timeout: SHOT_MS }), SHOT_MS, 'screenshot');
       shots.push({ file, label: String(label).slice(0, 60) });
     };
 

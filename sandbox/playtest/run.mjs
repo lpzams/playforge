@@ -15,6 +15,8 @@ const STEP_MS = 5_000;
 const HOLD_MS = 400;
 const BLANK_STDDEV = 2;
 const SAMPLE_MS = 100;
+/** Screenshot budget: a WebGL game renders in software in the playtest browser and may take seconds per frame. */
+const SHOT_MS = 20_000;
 /** Longest wait for the player to stop gliding before an action's baseline (see settlePlayers). */
 const SETTLE_MS = 1_500;
 const LIFECYCLE_ACTIONS = /^(start|restart|reset|retry|pause|resume|unpause|menu|begin|play[\s_-]?again)$/i;
@@ -259,7 +261,8 @@ async function main() {
         const box = await c.boundingBox({ timeout: STEP_MS }).catch(() => null);
         if (box && box.width * box.height > bestArea) { bestArea = box.width * box.height; target = c; }
       }
-      const shot = await target.screenshot({ timeout: STEP_MS });
+      // A 3D (WebGL) game renders in software here: a frame can take seconds, and so can its screenshot.
+      const shot = await target.screenshot({ timeout: SHOT_MS });
       const sd = grayStddev(shot);
       check('not_blank', sd >= BLANK_STDDEV, `gray stddev ${sd.toFixed(2)}`);
       // The canvas shot doubles as the game's cover image (shipped with the build to preview and showcase).

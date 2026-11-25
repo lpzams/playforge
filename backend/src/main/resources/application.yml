@@ -35,6 +35,7 @@ playforge:
     provider: local
     image: playforge-sandbox:p4
     pool-size: 2
+    cpus: "6"                     # per container: the playtest browser renders WebGL in software (2 CPUs: 1-2 fps in 3D)
     acquire-timeout: 60s
     codex-auth-file: ${USERPROFILE:${user.home}}/.codex/auth.json
     docker-command: docker
