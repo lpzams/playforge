@@ -296,4 +296,31 @@ class RunPlannerTest {
         List<Step> h = new H().add(StepType.REVIEW, NONE, RUNNING, null).steps;
         assertThat(planner.next(h, Pipeline.FULL, true)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, true));
     }
+
+    // --- continue code (keeps a run's half-written code after its CODE step failed): starts with CODE again ---
+
+    @Test
+    void continueCodeStartsWithCode() {
+        assertThat(planner.next(List.of(), Pipeline.FULL, true, true)).isEqualTo(new Execute(StepType.CODE, 0, NONE, false));
+        assertThat(planner.next(List.of(), null, true, true)).isEqualTo(new Execute(StepType.CODE, 0, NONE, false));
+    }
+
+    @Test
+    void continueCodeThenGoesOnLikeANewRun() {
+        H h = new H().code();
+        assertThat(planner.next(h.steps, Pipeline.FULL, true, true)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+        h.review(true).playtest(true);
+        assertThat(planner.next(h.steps, Pipeline.FULL, true, true)).isEqualTo(new Execute(StepType.COMMIT, 0, NONE, false));
+    }
+
+    @Test
+    void continueCodeRunningCodeIsResumed() {
+        List<Step> h = new H().add(StepType.CODE, NONE, RUNNING, null).steps;
+        assertThat(planner.next(h, Pipeline.FULL, true, true)).isEqualTo(new Execute(StepType.CODE, 0, NONE, true));
+    }
+
+    @Test
+    void continueWithoutContinueCodeStillStartsWithReview() {
+        assertThat(planner.next(List.of(), Pipeline.FULL, true, false)).isEqualTo(new Execute(StepType.REVIEW, 0, NONE, false));
+    }
 }

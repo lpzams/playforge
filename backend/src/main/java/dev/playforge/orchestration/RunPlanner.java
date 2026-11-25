@@ -43,8 +43,16 @@ public final class RunPlanner {
      *                  first check (FULL: REVIEW round 0; SINGLE: PLAYTEST). Budgets count only this run's history.
      */
     public PlanDecision next(List<Step> history, Pipeline pipeline, boolean continued) {
+        return next(history, pipeline, continued, false);
+    }
+
+    /**
+     * @param continueCode with continued: the source run's CODE step never finished, so the run writes on from the
+     *                     half-written code: it starts with CODE like a new run (and then goes on like one)
+     */
+    public PlanDecision next(List<Step> history, Pipeline pipeline, boolean continued, boolean continueCode) {
         if (history.isEmpty()) {
-            if (!continued) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
+            if (!continued || continueCode) return new Execute(StepType.CODE, 0, StepTrigger.NONE, false);
             return exec(pipeline == Pipeline.SINGLE ? StepType.PLAYTEST : StepType.REVIEW, 0);
         }
 

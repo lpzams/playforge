@@ -129,4 +129,18 @@ class PromptTemplatesTest {
                 .contains("Simplified Chinese")
                 .contains("Do NOT modify any files");
     }
+
+    @Test
+    void continueCodeKeepsTheHalfWrittenCodeAndGivesTheReason() {
+        String p = PromptTemplates.continueCode("做一个 3D 体素蛊虫游戏", "CODE step failed: claude timed out after 1200000 ms");
+        assertThat(p).contains("做一个 3D 体素蛊虫游戏")
+                .contains("claude timed out after 1200000 ms")
+                .contains("interrupted").contains("half-finished")
+                .contains("Read the existing code first").contains("Do not start over")
+                .contains("npm run build")
+                .contains("src/probe-sdk.js") // the project rules still apply
+                .contains("Art direction");
+        assertThat(PromptTemplates.continueCode("x", null)).contains("x").doesNotContain("null");
+        assertThat(PromptTemplates.continueCode("x", "r", false)).doesNotContain("Art direction");
+    }
 }

@@ -86,6 +86,35 @@ public final class PromptTemplates {
                 """.formatted(instruction, GAME_RULES, artDirection ? ART_DIRECTION : "");
     }
 
+    public static String continueCode(String instruction, String reason) {
+        return continueCode(instruction, reason, true);
+    }
+
+    /**
+     * For a run that writes on from code an earlier attempt left half-finished ("接着写"), e.g. when that attempt hit
+     * the step time limit: same rules as {@link #code}, but keep and complete what is there instead of starting over.
+     * @param reason why the earlier attempt stopped (its run's error), or null when unknown
+     */
+    public static String continueCode(String instruction, String reason, boolean artDirection) {
+        String why = reason == null || reason.isBlank() ? "" : "It stopped because: " + reason.strip() + "\n";
+        return """
+                You are building a small browser game.
+
+                Player request (verbatim):
+                <<<
+                %s
+                >>>
+
+                %s%s
+                An earlier attempt at this request was interrupted before it finished writing the code.
+                %sThe files in the current directory are its half-finished work.
+                Read the existing code first and keep what is already written and working. Then complete what the
+                request still needs, fix whatever is broken or unfinished, and make sure `npm run build` passes.
+                Do not start over and do not rewrite working parts from scratch: the time limit that interrupted the
+                earlier attempt applies to you too, so spend it on what is missing.
+                """.formatted(instruction, GAME_RULES, artDirection ? ART_DIRECTION : "", why);
+    }
+
     /**
      * Appended to coder prompts of a request with marked areas.
      * @param imagePath where the marked screenshot is in the sandbox, or null when it could not be provided

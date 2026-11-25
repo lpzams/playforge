@@ -59,8 +59,18 @@ public class RunStore {
 
     /** @param continueOf the failed run whose uncommitted code the new run keeps (it skips CODE); null otherwise */
     public Run createRun(String projectId, String instruction, Markup markup, Pipeline pipeline, Long continueOf) {
+        return createRun(projectId, instruction, markup, pipeline, continueOf, false);
+    }
+
+    /**
+     * @param continueCode with continueOf: the source run never finished its code, so the new run starts with CODE
+     *                     on top of the half-written code instead of skipping it
+     */
+    public Run createRun(String projectId, String instruction, Markup markup, Pipeline pipeline, Long continueOf,
+                         boolean continueCode) {
         Run r = new Run();
         r.setContinueOf(continueOf);
+        r.setContinueCode(continueOf != null && continueCode);
         r.setPipeline(Pipeline.orDefault(pipeline));
         r.setMarkup(markup == null ? null : markup.toJson());
         r.setProjectId(projectId);

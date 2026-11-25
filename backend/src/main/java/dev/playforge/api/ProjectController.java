@@ -45,7 +45,7 @@ public class ProjectController {
     static final String NOT_CONTINUABLE = "只有失败或取消的版本可以接着修";
     static final String CONTINUE_SINGLE = "单 Agent 对照组的版本不能接着修，可以重试";
     static final String CONTINUE_NOT_LATEST = "只有最新一版可以接着修：之后已经有别的版本，工作区里不是它的代码了";
-    static final String CONTINUE_NO_CODE = "这一版的代码还没写完，没法接着修，可以重试";
+    static final String CONTINUE_NO_CODE = "这一版的代码没写完，也没留下任何代码，没法接着写，可以重试";
     static final String CONTINUE_NOTHING = "工作区里没有这一版留下的改动，没东西可接着修，可以重试";
 
     private final RunStore store;
@@ -114,8 +114,9 @@ public class ProjectController {
     /**
      * Continues a failed or cancelled run without rewriting its code ("接着修"): a new GENERATE run with the same
      * instruction and markup that keeps the uncommitted code in the workspace, skips CODE and starts at the first
-     * review with fresh budgets. Only for the project's latest run, whose CODE step finished and whose changes are
-     * still in the workspace; never for a SINGLE (control-group) run.
+     * review with fresh budgets. Only for the project's latest run whose changes are still in the workspace; never
+     * for a SINGLE (control-group) run. When that run never finished its CODE step (it timed out, its files were
+     * kept), the new run starts with CODE instead and writes on from the half-written code ("接着写").
      */
     @PostMapping("/{projectId}/runs/{runId}/continue")
     @ResponseStatus(HttpStatus.CREATED)
@@ -131,18 +132,26 @@ public class ProjectController {
                         Pipeline.orDefault(source.getPipeline())));
     }
 
-    /** Under the project lock (after the busy check): refuses a continue whose code is gone or never written. */
-    private void checkContinuable(String projectId, long sourceId, List<Run> runs) {
+    /**
+     * Under the project lock (after the busy check): refuses a continue whose code is gone. Returns whether the new
+     * run must write on from half-written code ("接着写": the source never finished its code, e.g. CODE timed out
+     * and its files were kept) rather than start at the review.
+     */
+    private boolean checkContinuable(String projectId, long sourceId, List<Run> runs) {
         if (runs.isEmpty() || runs.getLast().getId() != sourceId) throw new ConflictException(CONTINUE_NOT_LATEST);
-        // A continued run has no CODE step of its own: its code is the one it carried over.
-        boolean coded = store.getRun(sourceId).getContinueOf() != null || store.listSteps(sourceId).stream()
+        // A run that continued at the review has no CODE step of its own: its code is the one it carried over.
+        Run source = store.getRun(sourceId);
+        boolean coded = (source.getContinueOf() != null && !source.continuesCode()) || store.listSteps(sourceId).stream()
                 .anyMatch(s -> s.getType() == StepType.CODE && s.getStatus() == StepStatus.DONE);
-        if (!coded) throw new ConflictException(CONTINUE_NO_CODE);
         Optional<GitWorkspace> ws = GitWorkspace.openExisting(props.workspaceDir().resolve(projectId));
-        if (ws.isEmpty()) throw new ConflictException(CONTINUE_NOTHING);
-        try (GitWorkspace git = ws.get()) {
-            if (!git.hasUncommittedChanges()) throw new ConflictException(CONTINUE_NOTHING);
+        boolean changes = false;
+        if (ws.isPresent()) {
+            try (GitWorkspace git = ws.get()) {
+                changes = git.hasUncommittedChanges();
+            }
         }
+        if (!changes) throw new ConflictException(coded ? CONTINUE_NOTHING : CONTINUE_NO_CODE);
+        return !coded;
     }
 
     /**
@@ -168,8 +177,8 @@ public class ProjectController {
             boolean busy = runs.stream()
                     .anyMatch(r -> r.getStatus() == RunStatus.QUEUED || r.getStatus() == RunStatus.RUNNING);
             if (busy) throw new ConflictException(BUSY);
-            if (continueOf != null) checkContinuable(projectId, continueOf, runs);
-            return store.createRun(projectId, instruction, markup, pipeline, continueOf);
+            boolean continueCode = continueOf != null && checkContinuable(projectId, continueOf, runs);
+            return store.createRun(projectId, instruction, markup, pipeline, continueOf, continueCode);
         });
         if (png != null) {
             try {
