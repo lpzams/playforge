@@ -36,6 +36,10 @@ public final class PromptTemplates {
             - The game runs in a sandboxed origin: localStorage, sessionStorage, IndexedDB and cookies throw.
               Keep all state in memory.
             - Run `npm run build` before you finish and fix any error it reports.
+            - Stop once the game is implemented and the build passes. The platform runs the browser playtests after
+              you: do not start browsers, write your own browser automation, playtest bots or screenshot scripts,
+              and do not tune the game by watching such runs. Your time is limited, and work that is still running
+              when it runs out is lost.
             """;
 
     /**
