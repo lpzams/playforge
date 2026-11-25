@@ -92,7 +92,14 @@ public class PreviewController {
      * Served by the web UI (web/public): the hi-DPI shim and the capture bridge (answers the platform's
      * "circle to edit" snapshot request). Classic scripts, so the opaque origin needs no CORS for them.
      */
-    static final String HI_DPI_SHIM = "<script defer src=\"/hidpi.js\"></script><script defer src=\"/bridge.js\"></script>";
+    /**
+     * Changes on every backend start. The two scripts are served without a version in their name, so a browser kept
+     * an older hidpi.js (one that broke WebGL games) even after the fix shipped; a new query string per start makes
+     * it load the current files.
+     */
+    static final String SHIM_VERSION = Long.toString(System.currentTimeMillis(), 36);
+    static final String HI_DPI_SHIM = "<script defer src=\"/hidpi.js?v=" + SHIM_VERSION + "\"></script>"
+            + "<script defer src=\"/bridge.js?v=" + SHIM_VERSION + "\"></script>";
     private static final Pattern MODULE_SCRIPT = Pattern.compile("<script[^>]*type=[\"']module[\"']", Pattern.CASE_INSENSITIVE);
     private static final Pattern HEAD_END = Pattern.compile("</head>", Pattern.CASE_INSENSITIVE);
     private static final Pattern DOCTYPE = Pattern.compile("^\\s*<!doctype[^>]*>", Pattern.CASE_INSENSITIVE);

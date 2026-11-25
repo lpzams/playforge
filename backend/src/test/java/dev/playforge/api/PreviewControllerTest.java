@@ -76,16 +76,17 @@ class PreviewControllerTest {
                 .andExpect(header().string("Cache-Control", "no-store")).andReturn();
         String html = r.getResponse().getContentAsString();
         assertThat(r.getResponse().getContentType()).startsWith("text/html");
-        assertThat(html).contains("<script defer src=\"/hidpi.js\"></script>");
+        // Versioned per backend start: a browser that cached an older shim (one that broke WebGL games) loads the new one.
+        assertThat(html).contains("<script defer src=\"/hidpi.js?v=" + PreviewController.SHIM_VERSION + "\"></script>");
         assertThat(html.indexOf("/hidpi.js")).isLessThan(html.indexOf("type=\"module\""));
-        assertThat(html).contains("<script defer src=\"/bridge.js\"></script>");
+        assertThat(html).contains("<script defer src=\"/bridge.js?v=" + PreviewController.SHIM_VERSION + "\"></script>");
         assertThat(html).contains("<canvas></canvas>");
     }
 
     @Test
     void shimGoesBeforeHeadEndWithoutAModuleAndNeverIntoOtherFiles() throws Exception {
         assertThat(mvc.perform(get("/preview/abcdefghijkl/")).andReturn().getResponse().getContentAsString())
-                .startsWith("<!doctype html><script defer src=\"/hidpi.js\"></script>").contains("<title>game</title>");
+                .startsWith("<!doctype html><script defer src=\"/hidpi.js?v=").contains("<title>game</title>");
         assertThat(mvc.perform(get("/preview/zyxwvutsrqpo/sub/index.html")).andReturn().getResponse().getContentAsString())
                 .doesNotContain("hidpi");
         assertThat(mvc.perform(get("/preview/abcdefghijkl/assets/main.js")).andReturn().getResponse().getContentAsString())
