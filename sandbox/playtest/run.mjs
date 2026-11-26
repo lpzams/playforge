@@ -2,7 +2,7 @@
 // Usage: node /opt/playtest/run.mjs --dist <built game dir>
 // Prints exactly one report as the LAST stdout line:
 //   {"playtest":1,"passed":bool,"failures":[...],"checks":[{"name","passed","detail"}],"durationMs":n}
-// Checks: load, probe, no_errors, not_blank, action:<name> (per action), restart.
+// Checks: load, probe, no_errors, not_blank, action:<name> (per action), restart, scene:<name> (per declared scene).
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,6 +18,9 @@ const BLANK_STDDEV = 2;
 const SAMPLE_MS = 100;
 /** Screenshot budget: a WebGL game renders in software in the playtest browser and may take seconds per frame. */
 const SHOT_MS = 20_000;
+/** Declared scenes checked (each enters, runs this long, and must still be playing). */
+const MAX_SCENES = 6;
+const SCENE_MS = 1_500;
 /** Longest wait for the player to stop gliding before an action's baseline (see settlePlayers). */
 const SETTLE_MS = 1_500;
 const LIFECYCLE_ACTIONS = /^(start|restart|reset|retry|pause|resume|unpause|menu|begin|play[\s_-]?again)$/i;
@@ -245,6 +248,7 @@ async function main() {
       probe = await withTimeout(page.evaluate(() => ({
         state: window.__GAME_PROBE__.getState(),
         actions: (window.__GAME_PROBE__.actions || []).map((a) => ({ name: String(a.name), keys: (a.keys || []).map(String) })),
+        scenes: (window.__GAME_PROBE__.scenes || []).map((s) => String(s.name)),
       })), STEP_MS, 'reading probe');
       const okStatus = ['ready', 'playing'].includes(probe.state && probe.state.status);
       check('probe', okStatus, okStatus ? '' : `unexpected initial status: ${JSON.stringify(probe.state && probe.state.status)}`);
@@ -411,6 +415,20 @@ async function main() {
         check('restart', ok, ok ? '' : `status after restart(): ${JSON.stringify(last && last.status)}`);
       } catch (e) {
         check('restart', false, e.message);
+      }
+
+      // scene:<name> — each declared shortcut must land in a running game (errors count toward no_errors)
+      for (const scene of probe.scenes.slice(0, MAX_SCENES)) {
+        const name = `scene:${scene}`;
+        try {
+          await withTimeout(page.evaluate((n) => window.__GAME_PROBE__.scenes.find((s) => String(s.name) === n).enter(), scene), STEP_MS, name);
+          await sleep(SCENE_MS);
+          const st = await getState();
+          check(name, st.status === 'playing', st.status === 'playing' ? '' : `status after enter(): ${JSON.stringify(st.status)}`);
+          await withTimeout(page.evaluate(() => window.__GAME_PROBE__.restart()), STEP_MS, 'restart');
+        } catch (e) {
+          check(name, false, e.message);
+        }
       }
     }
 

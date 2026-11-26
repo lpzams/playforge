@@ -143,8 +143,15 @@ class PromptTemplatesTest {
      */
     @Test
     void playerPromptAsksForScreenshotsOfTheGameInAction() {
-        assertThat(PromptTemplates.player("x")).contains("main content in action").contains("shortcut to later content")
+        assertThat(PromptTemplates.player("x")).contains("main content in action").contains("shortcut the game offers")
                 .contains("mid-fight");
+    }
+
+    /** Games with content past the first screen declare scenes; the player is told how to use them. */
+    @Test
+    void promptsCoverProbeScenes() {
+        assertThat(PromptTemplates.player("x")).contains("t.scenes").contains("await t.scene(name)");
+        assertThat(PromptTemplates.code("x")).contains("scenes: [{ name, enter }]");
     }
 
     @Test
