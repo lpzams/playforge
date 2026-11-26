@@ -249,7 +249,16 @@ export function createStage({
   // render at half resolution and without shadows there, so the game stays playable and its screenshots finish.
   // Players with a GPU get the full look. stage.software tells the game, if it wants to cut more.
   const software = isSoftwareRenderer(renderer);
-  const ratio = software ? 0.5 : 1;
+  // With a GPU, render at the size the canvas is shown at (CSS size × devicePixelRatio), not at its small logical
+  // size: a 480×300 canvas stretched to a 1176×735 stage looked blurry. The game keeps working in logical units
+  // (width/height, screenOf); only the drawing buffer grows. Capped so a huge window stays smooth.
+  const displayRatio = () => {
+    if (software) return 0.5;
+    const r = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0 };
+    const k = r.width > 0 ? r.width / width : 1;
+    return Math.min(2560 / width, Math.max(1, k * (window.devicePixelRatio || 1)));
+  };
+  let ratio = displayRatio();
   if (software) shadows = false;
   renderer.setPixelRatio(ratio);
   renderer.setSize(width, height, false);
@@ -289,6 +298,20 @@ export function createStage({
     composer.addPass(tiltShiftPass(false, width, height, tiltShift.focus, tiltShift.spread));
   }
   composer.addPass(new OutputPass());
+
+  // Follow the canvas's on-screen size (window resized, fullscreen, a layout that settles after load).
+  const resize = () => {
+    const next = displayRatio();
+    if (Math.abs(next - ratio) < 0.01) return;
+    ratio = next;
+    renderer.setPixelRatio(ratio);
+    renderer.setSize(width, height, false);
+    composer.setPixelRatio(ratio);
+    composer.setSize(width, height);
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(resize).observe(canvas);
+  else window.addEventListener('resize', resize);
+  requestAnimationFrame(resize);
 
   return {
     scene, camera, renderer, sun, composer, software,
