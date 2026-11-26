@@ -248,12 +248,15 @@ export function createStage({
   // Without a GPU (the automated playtest's browser renders WebGL in software) a full-quality frame took ~0.5 s:
   // render at half resolution and without shadows there, so the game stays playable and its screenshots finish.
   // Players with a GPU get the full look. stage.software tells the game, if it wants to cut more.
+  // The playtest raises window.__PLAYFORGE_HIRES__ around its screenshots: those frames render at full resolution,
+  // so the judge sees the picture players see (still without shadows: switching them costs a shader rebuild).
   const software = isSoftwareRenderer(renderer);
+  let hiRes = false;
   // With a GPU, render at the size the canvas is shown at (CSS size × devicePixelRatio), not at its small logical
   // size: a 480×300 canvas stretched to a 1176×735 stage looked blurry. The game keeps working in logical units
   // (width/height, screenOf); only the drawing buffer grows. Capped so a huge window stays smooth.
   const displayRatio = () => {
-    if (software) return 0.5;
+    if (software && !hiRes) return 0.5;
     const r = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : { width: 0 };
     const k = r.width > 0 ? r.width / width : 1;
     return Math.min(2560 / width, Math.max(1, k * (window.devicePixelRatio || 1)));
@@ -328,6 +331,10 @@ export function createStage({
       const p = v.clone().project(camera);
       return { x: (p.x + 1) / 2 * width, y: (1 - p.y) / 2 * height };
     },
-    render() { composer.render(); },
+    render() {
+      const wantHiRes = software && !!window.__PLAYFORGE_HIRES__;
+      if (wantHiRes !== hiRes) { hiRes = wantHiRes; resize(); }
+      composer.render();
+    },
   };
 }

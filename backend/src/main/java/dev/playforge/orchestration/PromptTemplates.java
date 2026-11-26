@@ -349,6 +349,8 @@ public final class PromptTemplates {
 
                 Screenshots (open each one with your Read tool, in this order):
                 %s
+                (They come from a test browser without a GPU: a 3D game there renders without shadows. Players see the
+                shadows; do not mark visuals down for their absence.)
 
                 What the automated player checked:
                 %s

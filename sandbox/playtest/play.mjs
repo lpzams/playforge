@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { chromium } from 'playwright';
+import { hiResShot } from './hires.mjs';
 
 const TOTAL_MS = 80_000;
 const PLAY_MS = 45_000;
@@ -128,7 +129,7 @@ async function main() {
       const safe = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'shot';
       const file = `playtest/${String(++shotNo).padStart(2, '0')}-${safe}.png`;
       // A WebGL game renders in software here: give its screenshots time.
-      await withTimeout(target.screenshot({ path: path.join(dist, file), timeout: SHOT_MS }), SHOT_MS, 'screenshot');
+      await hiResShot(page, () => withTimeout(target.screenshot({ path: path.join(dist, file), timeout: SHOT_MS }), SHOT_MS, 'screenshot'));
       shots.push({ file, label: String(label).slice(0, 60) });
     };
 
