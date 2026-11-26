@@ -31,10 +31,14 @@ class AiPlayHarnessIntegrationTest {
 
     /** Copies the fixture to a writable dist, feeds the script on stdin, runs play.mjs, lists the screenshots. */
     static Played play(String script) {
+        return play("good", script);
+    }
+
+    static Played play(String fixture, String script) {
         List<String> out = new CopyOnWriteArrayList<>();
         long t0 = System.nanoTime();
         ExecResult r = new ProcessRunner().run(List.of("docker", "run", "--rm", "-i", IMAGE, "sh", "-c",
-                        "cp -r /opt/playtest/fixtures/good /tmp/g && cat > /tmp/play.mjs"
+                        "cp -r /opt/playtest/fixtures/" + fixture + " /tmp/g && cat > /tmp/play.mjs"
                                 + " && node /opt/playtest/play.mjs --dist /tmp/g --script /tmp/play.mjs"
                                 + " && echo FILES $(ls /tmp/g/playtest)"
                                 + " && echo COVER $(cmp -s /tmp/g/cover.png /tmp/g/playtest/02-moved-right.png && echo mid || echo other)"),
@@ -68,6 +72,23 @@ class AiPlayHarnessIntegrationTest {
         assertThat(p.files()).containsExactly("01-start.png", "02-moved-right.png", "03-end.png");
         assertThat(p.result().log()).hasSize(1);
         assertThat(p.cover()).as("cover is the mid-game screenshot").isEqualTo("mid");
+    }
+
+    /** A script sees the game's scenes and can jump into one (a fight a blind walk would never reach). */
+    @Test
+    void aScriptCanEnterTheGamesScenes() {
+        Played p = play("scenes", """
+                export default async function play(t) {
+                  t.expect(t.scenes.includes('combat'), 'the game declares a combat scene');
+                  await t.scene('combat');
+                  const s = await t.state();
+                  t.expect(s.status === 'playing' && s.score >= 5, 'entering combat starts the fight');
+                  await t.scene('nowhere').catch((e) => t.log(e.message));
+                }
+                """);
+        assertThat(p.result().error()).as(p.result().toString()).isNull();
+        assertThat(p.result().failures()).isEmpty();
+        assertThat(p.result().log()).anyMatch(l -> l.contains("no scene named nowhere"));
     }
 
     @Test

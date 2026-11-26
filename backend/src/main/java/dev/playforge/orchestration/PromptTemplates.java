@@ -31,6 +31,11 @@ public final class PromptTemplates {
               errors, and that restart() returns to 'ready' or 'playing'.
             - Only list in-game controls in actions (move, jump, shoot...): keys that act while the status is
               'playing'. Starting and restarting are covered by start()/restart(), not by actions.
+            - If the game's main content lies past the first screen (more rooms, levels, waves, a boss, a shop),
+              also pass scenes: [{ name, enter }] to installProbe: shortcuts like a developer's debug menu, e.g.
+              'combat' (a fight already under way, enemies on screen), 'boss'. enter() sets the game up there in
+              'playing'. The automated player uses them to reach and screenshot that content, which it would never
+              find by walking blindly; each one is checked to enter without errors. Players never see them.
             - Listen for keyboard input with window.addEventListener('keydown'/'keyup') (the playtest does not focus
               any element). Make short actions (jump, shoot) visible in the probe while the key is held.
             - The game runs in a sandboxed origin: localStorage, sessionStorage, IndexedDB and cookies throw.
@@ -303,6 +308,8 @@ public final class PromptTemplates {
                   // t.actions                    -> [{ name, keys }]
                   // await t.state()              -> { status, score, entities: [{ id, type, x, y }] }
                   // await t.start(); await t.restart();
+                  // t.scenes                     -> names of the game's shortcuts into its content (may be empty)
+                  // await t.scene(name)          jump into one, e.g. a fight already under way; the game is 'playing'
                   // await t.press(keys, ms)      hold KeyboardEvent.code keys ('ArrowLeft' or ['Space']), default 150 ms
                   // await t.down(keys); await t.up(keys); await t.wait(ms)
                   // await t.waitFor(state => boolean, ms)  -> true if it became true within ms (default 3000,
@@ -321,9 +328,9 @@ public final class PromptTemplates {
                   what should happen (for example "按 → 键后篮子向右移动").
                 - The screenshots are all a judge will see of the game, so spend them on its main content in action:
                   play with the controls held (move and shoot) and shoot while enemies, bullets or effects are on
-                  screen, not only at the start and end. If the game offers a shortcut to later content (a key or
-                  menu that starts a boss fight or a later level), use it and screenshot a few seconds after any
-                  intro, mid-fight.
+                  screen, not only at the start and end. If t.scenes is not empty, use them: enter the fight or boss
+                  scenes, play a few seconds with the controls held, and screenshot mid-fight. Without scenes, use any
+                  shortcut the game offers to later content (a key or menu that starts a boss fight or a later level).
                 - Finish within 40 seconds. Do not import anything and do not touch the DOM.
 
                 Reply with ONLY the module in a ```js code block.

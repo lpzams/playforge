@@ -166,6 +166,7 @@ interface GameProbe {
   events: { t: number; type: string; data?: unknown }[]; // 游戏内事件日志（得分、死亡...）
   start(): void;      // 从 ready 进入 playing（等价于点"开始"）
   restart(): void;
+  scenes?: { name: string; enter(): void }[];   // 可选：直达主要内容的捷径（如 'combat' 战斗进行中、'boss'），见决策 20
 }
 ```
 
@@ -179,6 +180,7 @@ interface GameProbe {
    - canvas 不是纯色（截图像素方差 > 阈值）
    - 依次按每个 action 的按键，状态（实体坐标 / 分数 / 状态）有变化
    - `restart()` 后状态回到 `ready`/`playing`
+   - 每个声明的场景 `scenes[i].enter()` 不报错、1.5 秒后仍是 `playing`
 2. **AI 自由玩（第五阶段之后）**：Claude 写 Playwright 玩法脚本去玩并断言，结果计入硬性检查
 3. **好玩度评分（第五阶段之后，只报告）**：截图交给视觉模型，按 契合度 / 难度 / 视觉 / 反馈感 四个维度打 1–5 分，附建议
 

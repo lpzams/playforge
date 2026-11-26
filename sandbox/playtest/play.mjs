@@ -117,6 +117,7 @@ async function main() {
 
     const actions = await page.evaluate(() => (window.__GAME_PROBE__.actions || [])
       .map((a) => ({ name: String(a.name), keys: (a.keys || []).map(String) })));
+    const scenes = await page.evaluate(() => (window.__GAME_PROBE__.scenes || []).map((s) => String(s.name)));
 
     let shotNo = 0;
     const shoot = async (label) => {
@@ -145,6 +146,11 @@ async function main() {
       state: getState,
       start: () => withTimeout(page.evaluate(() => window.__GAME_PROBE__.start()), STEP_MS, 'start()'),
       restart: () => withTimeout(page.evaluate(() => window.__GAME_PROBE__.restart()), STEP_MS, 'restart()'),
+      scene: (name) => withTimeout(page.evaluate((n) => {
+        const s = (window.__GAME_PROBE__.scenes || []).find((x) => String(x.name) === n);
+        if (!s) throw new Error(`no scene named ${n}`);
+        s.enter();
+      }, String(name)), STEP_MS, `scene(${name})`),
       wait: (ms) => sleep(Math.max(0, Math.min(ms, 10_000))),
       down,
       up,
@@ -158,7 +164,7 @@ async function main() {
     await shoot('start');
     const errorsBefore = errors.length;
     const worker = new Worker(new URL('./play-worker.mjs', import.meta.url), {
-      workerData: { script: path.resolve(scriptPath), actions },
+      workerData: { script: path.resolve(scriptPath), actions, scenes },
       resourceLimits: { maxOldGenerationSizeMb: 256 },
       stdout: true, // the script's console output is dropped: only the harness writes the report
       stderr: true,

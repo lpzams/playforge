@@ -10,9 +10,13 @@ const events = [];
  * @param {{name: string, keys: string[]}[]} options.actions  keys use KeyboardEvent.code names, e.g. 'ArrowLeft', 'Space'
  * @param {() => void} options.start    ready -> playing (same as pressing the start key)
  * @param {() => void} options.restart  back to ready (or playing)
+ * @param {{name: string, enter: () => void}[]} [options.scenes]  shortcuts straight into the game's main content, like
+ *   a developer's debug menu: e.g. { name: 'combat', enter } puts the player in a fight already under way, 'boss' in
+ *   the boss fight. enter() leaves the game 'playing'. Playtests use them to reach and screenshot what a scripted
+ *   player would never find by walking blindly; players never see them.
  */
-export function installProbe({ getState, actions, start, restart }) {
-  window.__GAME_PROBE__ = { version: 1, getState, actions, events, start, restart };
+export function installProbe({ getState, actions, start, restart, scenes = [] }) {
+  window.__GAME_PROBE__ = { version: 1, getState, actions, events, start, restart, scenes };
 }
 
 /** Records a game event (score, death, level up...) for playtests and replays. */

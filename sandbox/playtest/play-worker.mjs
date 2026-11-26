@@ -23,6 +23,9 @@ const t = Object.freeze({
   state: () => call('state'),
   start: () => call('start'),
   restart: () => call('restart'),
+  scenes: workerData.scenes,
+  /** Jumps into one of the game's declared scenes (probe.scenes), e.g. a fight already under way. */
+  scene: (name) => call('scene', String(name)),
   wait: (ms) => call('wait', Number(ms) || 0),
   down: (keys) => call('down', keys),
   up: (keys) => call('up', keys),

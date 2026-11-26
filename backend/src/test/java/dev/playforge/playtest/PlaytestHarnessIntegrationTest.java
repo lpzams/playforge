@@ -192,6 +192,24 @@ class PlaytestHarnessIntegrationTest {
         assertThat(run.check("action:move-left")).isTrue();
     }
 
+    /** Every declared scene is entered and must leave the game playing. */
+    @Test
+    void declaredScenesAreChecked() throws Exception {
+        Run run = harness("scenes");
+        assertThat(run.report().path("passed").asBoolean()).as(run.report().toString()).isTrue();
+        assertThat(run.check("scene:combat")).isTrue();
+    }
+
+    /** A scene that throws, or that leaves the game not playing, fails its check. */
+    @Test
+    void brokenScenesFail() throws Exception {
+        Run run = harness("broken-scene");
+        assertThat(run.check("scene:boss")).as(run.report().toString()).isFalse();
+        assertThat(run.detail("scene:boss")).contains("boss room not built");
+        assertThat(run.check("scene:shop")).isFalse();
+        assertThat(run.detail("scene:shop")).contains("ready");
+    }
+
     /** A jump that lands before key release still counts. */
     @Test
     void shortJumpPasses() throws Exception {
