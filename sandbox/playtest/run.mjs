@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { PNG } from 'pngjs';
+import { hiResShot } from './hires.mjs';
 
 const TOTAL_MS = 90_000;
 const PROBE_MS = 10_000;
@@ -262,7 +263,8 @@ async function main() {
         if (box && box.width * box.height > bestArea) { bestArea = box.width * box.height; target = c; }
       }
       // A 3D (WebGL) game renders in software here: a frame can take seconds, and so can its screenshot.
-      const shot = await target.screenshot({ timeout: SHOT_MS });
+      // Shot at full quality: it doubles as the cover image.
+      const shot = await hiResShot(page, () => target.screenshot({ timeout: SHOT_MS }));
       const sd = grayStddev(shot);
       check('not_blank', sd >= BLANK_STDDEV, `gray stddev ${sd.toFixed(2)}`);
       // The canvas shot doubles as the game's cover image (shipped with the build to preview and showcase).

@@ -10,7 +10,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.time.Duration;
+import java.util.Base64;
+import javax.imageio.ImageIO;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -79,6 +83,20 @@ class PlaytestHarnessIntegrationTest {
                                 + " && test -s /tmp/g/cover.png && grep -q width /tmp/g/cover.json && echo COVER_OK"),
                 Map.of(), null, Duration.ofSeconds(150), new CancellationToken(), out::add);
         assertThat(out).contains("COVER_OK");
+    }
+
+    /** Screenshots are taken with window.__PLAYFORGE_HIRES__ raised, so a 3D game renders that frame at full quality. */
+    @Test
+    void coverIsShotWithTheHiResFlagRaised() throws Exception {
+        List<String> out = new CopyOnWriteArrayList<>();
+        new ProcessRunner().run(List.of("docker", "run", "--rm", IMAGE, "sh", "-c",
+                        "cp -r /opt/playtest/fixtures/hires /tmp/h && node /opt/playtest/run.mjs --dist /tmp/h > /dev/null"
+                                + " && echo COVER=$(base64 -w0 /tmp/h/cover.png)"),
+                Map.of(), null, Duration.ofSeconds(150), new CancellationToken(), out::add);
+        String b64 = out.stream().filter(l -> l.startsWith("COVER=")).findFirst().orElseThrow().substring(6);
+        BufferedImage cover = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(b64)));
+        // Background, away from the player and the score text: red only if the frame was drawn with the flag up.
+        assertThat(cover.getRGB(cover.getWidth() - 10, cover.getHeight() / 2) & 0xffffff).isEqualTo(0xff0000);
     }
 
     @Test
