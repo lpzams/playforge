@@ -61,12 +61,29 @@ export function prop(name, { x = 0, y = 0, z = 0, rotY = 0, scale = 1, castShado
  *                          hits); { fade: 0.15 } seconds of blending; { speed: 1.5 } playback speed. Playing the clip
  *                          that is already running (a loop such as 'Running_A') does not restart it.
  *   current                name of the animation playing
- *   update(dt)             advance its animations (call every frame)
+ *   flash(color, seconds)  a hit flash: the whole character glows in color (default white) and fades back
+ *   tint(color, amount)    recolour it for good (0..1 of the way to color): a boss, an elite, a poisoned foe
+ *   update(dt)             advance its animations and flash (call every frame)
+ * Each character has its own copy of its materials, so flashing or tinting one never changes the others. Do not
+ * edit its materials by hand for hits: a colour left set by a missed reset stays on every frame (whole enemies
+ * once turned into flat pink silhouettes that way).
  */
 export function character(name, { idle = 'Idle', scale = 1 } = {}) {
   const g = gltf(name);
   const object = withShadows(cloneSkinned(g.scene));
   object.scale.setScalar(scale);
+  // Own materials (clones share the loaded ones), remembering their colours for flash() and tint().
+  const mats = [];
+  object.traverse((m) => {
+    if (!m.isMesh) return;
+    m.material = Array.isArray(m.material) ? m.material.map((x) => x.clone()) : m.material.clone();
+    for (const mat of [].concat(m.material)) {
+      if (mat.emissive) mats.push({ mat, emissive: mat.emissive.clone(), intensity: mat.emissiveIntensity ?? 1 });
+    }
+  });
+  const flashColor = new THREE.Color();
+  let flashT = 0;
+  let flashLen = 0;
   const mixer = new THREE.AnimationMixer(object);
   const clips = g.animations.map((a) => a.name);
   let action = null;
@@ -92,7 +109,28 @@ export function character(name, { idle = 'Idle', scale = 1 } = {}) {
       self.current = clip;
       return self;
     },
-    update(dt) { mixer.update(dt); },
+    flash(color = '#ffffff', seconds = 0.15) {
+      flashColor.set(color);
+      flashT = flashLen = Math.max(0.01, seconds);
+      return self;
+    },
+    tint(color, amount = 0.6) {
+      const c = new THREE.Color(color);
+      for (const { mat } of mats) if (mat.color) mat.color.lerp(c, amount);
+      return self;
+    },
+    update(dt) {
+      mixer.update(dt);
+      if (flashT > 0 || flashLen > 0) {
+        flashT = Math.max(0, flashT - dt);
+        const k = flashT / flashLen; // 1 at the hit, 0 when it has faded
+        for (const m of mats) {
+          m.mat.emissive.copy(m.emissive).lerp(flashColor, k);
+          m.mat.emissiveIntensity = m.intensity + k * 1.5;
+        }
+        if (flashT === 0) flashLen = 0;
+      }
+    },
   };
   mixer.addEventListener('finished', (e) => {
     if (e.action === action && after) self.play(after);

@@ -19,7 +19,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyJ' && state.status === 'playing') {
     hero.play('Spellcast_Shoot', { once: true, then: 'Idle' });
     state.bolts.push({ id: `b${Date.now()}`, x: hero.object.position.x, z: hero.object.position.z, t: 0.6 });
-    foe.play('Hit_A', { once: true, then: 'Idle' });
+    foe.play('Hit_A', { once: true, then: 'Idle' }).flash();
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -56,7 +56,12 @@ hero = character('Mage');
 hero.object.position.set(0, 0, 2);
 foe = character('Skeleton_Minion');
 foe.object.position.set(0, 0, -3);
-stage.scene.add(hero.object, foe.object);
+const elite = character('Skeleton_Minion').tint('#7b2cff');
+elite.object.position.set(3, 0, -3);
+stage.scene.add(hero.object, foe.object, elite.object);
+// Characters own their materials: tinting the elite must leave the other skeleton's colours alone.
+const colourOf = (c) => { let col = null; c.object.traverse((m) => { if (m.isMesh && !col) col = m.material.color.getHexString(); }); return col; };
+if (colourOf(foe) === colourOf(elite)) throw new Error('tint() leaked into another character');
 state.status = 'ready';
 
 let last = performance.now();
@@ -74,6 +79,7 @@ function frame(now) {
   state.bolts = state.bolts.filter((b) => b.t > 0);
   hero.update(dt);
   foe.update(dt);
+  elite.update(dt);
   stage.render();
   requestAnimationFrame(frame);
 }

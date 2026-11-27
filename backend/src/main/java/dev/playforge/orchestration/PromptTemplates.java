@@ -76,8 +76,11 @@ public final class PromptTemplates {
               character() for anything that moves. Every action must show on the character: attacks and spells
               play an attack or cast clip, taking damage plays Hit_A/Hit_B, dying plays a Death clip, moving plays
               a Walking/Running clip, standing plays Idle; never slide a character around in one pose. Turn
-              characters to face where they move or aim. Light rooms warmly (a few torch PointLights, at most 6)
-              and keep the HUD as 2D over the 3D view. Restyle with materials or colours if the theme needs it.
+              characters to face where they move or aim. Hits use character.flash() and variants (bosses, elites)
+              character.tint(); never edit model materials by hand. Frame the action: stage.follow(player) every
+              frame so the player stays centred, view about 6-7 so a character is roughly a fifth of the screen
+              tall, and nothing tall between the camera and the player (near walls low, props against walls).
+              Light rooms warmly (a few torch PointLights, at most 6) and keep the HUD as 2D over the 3D view.
             - When the request asks for a voxel, blocky or miniature (diorama) look, build the world with
               src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the camera,
               sun and soft shadows, bloom and the tilt-shift blur. Keep its default front camera for any game the
