@@ -3,6 +3,14 @@
 #   (Claude Code refuses --dangerously-skip-permissions as root)
 # - /template: Vite game starter with the probe SDK, dependencies preinstalled (works offline)
 # - /opt/playtest: Playwright + Chromium playtest harnesses (run.mjs hard checks, play.mjs AI playthrough)
+# - /opt/assets: 3D model library (CC0 KayKit characters with animations, dungeon pieces) + CATALOG.md
+
+# The model library is built in its own stage: only the .glb files, licenses and catalog reach the image.
+FROM node:22-bookworm-slim AS assets
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY assets/ /build/
+RUN sh /build/install.sh && node /build/catalog.mjs /opt/assets
+
 FROM node:22-bookworm-slim
 
 ARG NPM_REGISTRY=https://registry.npmjs.org/
@@ -26,6 +34,8 @@ RUN cd /opt/playtest \
  && rm -rf /var/lib/apt/lists/* \
  && npm cache clean --force
 COPY playtest/ /opt/playtest/
+
+COPY --from=assets /opt/assets /opt/assets
 
 # Game template with dependencies preinstalled
 COPY template/ /template/
