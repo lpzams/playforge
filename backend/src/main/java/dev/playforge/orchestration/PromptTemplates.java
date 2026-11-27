@@ -18,7 +18,8 @@ public final class PromptTemplates {
             - The working directory is a Vite project. A new project starts from a small working starter game
               (index.html, src/main.js, src/probe-sdk.js, vite.config.js); replace the game, keep the structure.
               Dependencies are preinstalled (vite, phaser, three); you may `import Phaser from 'phaser'` or
-              `import * as THREE from 'three'`. src/voxel-kit.js is a ready kit for a 3D voxel look (see below).
+              `import * as THREE from 'three'`. src/voxel-kit.js is a ready kit for a 3D voxel look and
+              src/model-kit.js loads ready-made animated 3D characters and dungeon pieces (see below).
             - Keep each concern in its own module under src/.
             - Do not change vite.config.js: it must keep base: './' (the game is served from a sub-path).
             - Every game MUST call installProbe() from src/probe-sdk.js (window.__GAME_PROBE__, version 1):
@@ -60,12 +61,24 @@ public final class PromptTemplates {
               SVG strings turned into images (data URLs) or textures generated at startup (e.g. Phaser
               Graphics.generateTexture), kept in their own module such as src/art.js.
             - There are no external assets: no external URLs, no image/font/audio downloads (the network is blocked
-              and the game must work offline). Everything is drawn in code or written as inline SVG.
+              and the game must work offline). Everything is drawn in code or written as inline SVG, except models
+              from the sandbox's 3D model library (below), which are copied into the project.
             - Add feedback that makes actions feel good: particles when something is hit or collected, a short
               screen shake or flash on damage, small squash/bounce animations.
             - Style the HUD and the start / game-over screens: readable type, the palette, a clear call to action.
             - Keep it light: the game must stay smooth and the canvas must not be blank at any moment.
-            - When the request asks for a 3D, voxel, isometric or miniature (diorama) look, build the world with
+            - For a 3D game with characters and fighting (dungeons, fantasy, action, RPG), use the 3D model library:
+              polished CC0 characters (knights, mages, rogues, barbarians, skeletons) rigged with dozens of
+              animations, and modular dungeon pieces (walls, floors, doors, torches, barrels, chests...). Read
+              /opt/assets/CATALOG.md, copy what you use with `node scripts/add-assets.mjs <name>...` (only what
+              the game uses) and follow the comment at the top of src/model-kit.js: createStage from voxel-kit with
+              projection: 'perspective' and tiltShift: false, preload() before starting, prop() for pieces,
+              character() for anything that moves. Every action must show on the character: attacks and spells
+              play an attack or cast clip, taking damage plays Hit_A/Hit_B, dying plays a Death clip, moving plays
+              a Walking/Running clip, standing plays Idle; never slide a character around in one pose. Turn
+              characters to face where they move or aim. Light rooms warmly (a few torch PointLights, at most 6)
+              and keep the HUD as 2D over the 3D view. Restyle with materials or colours if the theme needs it.
+            - When the request asks for a voxel, blocky or miniature (diorama) look, build the world with
               src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the camera,
               sun and soft shadows, bloom and the tilt-shift blur. Keep its default front camera for any game the
               player steers (movement keys then match screen directions); camera: 'iso' (the diagonal diorama

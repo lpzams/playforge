@@ -234,7 +234,7 @@ export const CAMERAS = {
 };
 
 /**
- * Scene, orthographic camera, sun + sky light with soft shadows, bloom and tilt-shift. `view` is half the visible
+ * Scene, camera (orthographic, or projection: 'perspective'), sun + sky light with soft shadows, bloom and tilt-shift. `view` is half the visible
  * height in blocks (smaller = closer); `camera` is 'front' (default, for games the player steers) or 'iso' (a
  * diorama to look at). Returns { scene, camera, renderer, sun, render(dt), follow(pos), screenOf(vec3) } — screenOf
  * gives canvas pixel coordinates for HUD labels drawn over the 3D view.
@@ -243,6 +243,7 @@ export function createStage({
   canvas, width = canvas.width, height = canvas.height, view = 9, background = '#2d79c7', fog = null,
   sunColor = '#fff1d6', sunIntensity = 2.4, sky = '#dff1ff', ground = '#5d7d4a', ambient = 1.1,
   bloom = 0.35, tiltShift = { focus: 0.5, spread: 0.32 }, shadows = true, shadowSize = 1024, camera: angle = 'front',
+  projection = 'orthographic', fov = 38,
 } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, preserveDrawingBuffer: true });
   // Without a GPU (the automated playtest's browser renders WebGL in software) a full-quality frame took ~0.5 s:
@@ -275,8 +276,17 @@ export function createStage({
   if (fog) scene.fog = new THREE.Fog(fog.color, fog.near, fog.far);
 
   const aspect = width / height;
-  const camera = new THREE.OrthographicCamera(-view * aspect, view * aspect, view, -view, 0.1, 400);
-  const offset = new THREE.Vector3(...(CAMERAS[angle] || CAMERAS.front));
+  // Orthographic suits blocky dioramas; perspective (with the model kit's characters and dungeon pieces) gives
+  // depth: near walls lean out and far ones recede. Either way about 2 * view units are visible top to bottom.
+  const direction = new THREE.Vector3(...(CAMERAS[angle] || CAMERAS.front));
+  let camera, offset;
+  if (projection === 'perspective') {
+    camera = new THREE.PerspectiveCamera(fov, aspect, 0.1, 400);
+    offset = direction.normalize().multiplyScalar(view / Math.tan(THREE.MathUtils.degToRad(fov) / 2));
+  } else {
+    camera = new THREE.OrthographicCamera(-view * aspect, view * aspect, view, -view, 0.1, 400);
+    offset = direction;
+  }
   const target = new THREE.Vector3();
   camera.position.copy(offset);
   camera.lookAt(target);
