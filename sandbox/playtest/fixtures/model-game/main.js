@@ -62,6 +62,10 @@ stage.scene.add(hero.object, foe.object, elite.object);
 // Characters own their materials: tinting the elite must leave the other skeleton's colours alone.
 const colourOf = (c) => { let col = null; c.object.traverse((m) => { if (m.isMesh && !col) col = m.material.color.getHexString(); }); return col; };
 if (colourOf(foe) === colourOf(elite)) throw new Error('tint() leaked into another character');
+// The room (12 wide) is narrower than the view: following a hero near its wall must keep the room centred.
+const ROOM = { minX: -6, maxX: 6, minZ: -6, maxZ: 2 };
+stage.follow(new THREE.Vector3(5, 0, 0), { snap: true, bounds: ROOM });
+if (Math.abs(stage.camera.position.x) > 0.01) throw new Error(`follow() left the room centre: camera x ${stage.camera.position.x}`);
 state.status = 'ready';
 
 let last = performance.now();
@@ -80,6 +84,7 @@ function frame(now) {
   hero.update(dt);
   foe.update(dt);
   elite.update(dt);
+  stage.follow(hero.object.position, { bounds: ROOM });
   stage.render();
   requestAnimationFrame(frame);
 }
