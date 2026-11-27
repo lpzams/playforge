@@ -77,9 +77,12 @@ public final class PromptTemplates {
               play an attack or cast clip, taking damage plays Hit_A/Hit_B, dying plays a Death clip, moving plays
               a Walking/Running clip, standing plays Idle; never slide a character around in one pose. Turn
               characters to face where they move or aim. Hits use character.flash() and variants (bosses, elites)
-              character.tint(); never edit model materials by hand. Frame the action: stage.follow(player) every
-              frame so the player stays centred, view about 6-7 so a character is roughly a fifth of the screen
-              tall, and nothing tall between the camera and the player (near walls low, props against walls).
+              character.tint(); never edit model materials by hand. Frame the action: call
+              stage.follow(player.position, { bounds: { minX, maxX, minZ, maxZ } }) every frame with the current
+              room's extent (walls included), so the camera follows the player without showing the void past the
+              walls; view about 6-7 so a character is roughly a fifth of the screen tall; a boss at most about
+              1.6 times a normal character, never filling the screen; nothing tall between the camera and the
+              player (near walls low, props against walls).
               Light rooms warmly (a few torch PointLights, at most 6) and keep the HUD as 2D over the 3D view.
             - When the request asks for a voxel, blocky or miniature (diorama) look, build the world with
               src/voxel-kit.js (Three.js; read the comment at its top first): createStage gives the camera,

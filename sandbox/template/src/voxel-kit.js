@@ -328,9 +328,24 @@ export function createStage({
 
   return {
     scene, camera, renderer, sun, composer, software,
-    /** Smoothly moves the camera (and the sun's shadow box) to look at `pos`; `snap` jumps there at once. */
-    follow(pos, snap = false) {
-      target.lerp(pos, snap ? 1 : 0.12);
+    /**
+     * Smoothly moves the camera (and the sun's shadow box) to look at `pos`. Options: { snap: true } jumps there at
+     * once; { bounds: { minX, maxX, minZ, maxZ } } (the room, walls included) keeps the view inside the room: the
+     * camera follows the player but stops at the room's edges, so no empty void beyond the walls shows, and a room
+     * smaller than the view stays centred. The old form follow(pos, true) still snaps.
+     */
+    follow(pos, opts = false) {
+      const { snap = false, bounds = null } = typeof opts === 'object' && opts ? opts : { snap: !!opts };
+      const goal = pos.clone();
+      if (bounds) {
+        // Half the ground area in view around the target: across, and along z (the camera looks down at an angle).
+        const halfW = view * aspect;
+        const halfD = view / Math.max(0.3, Math.sin(Math.atan2(direction.y, Math.hypot(direction.x, direction.z))));
+        const fit = (v, lo, hi, half) => (hi - lo <= 2 * half ? (lo + hi) / 2 : Math.min(Math.max(v, lo + half), hi - half));
+        goal.x = fit(goal.x, bounds.minX, bounds.maxX, halfW);
+        goal.z = fit(goal.z, bounds.minZ, bounds.maxZ, halfD);
+      }
+      target.lerp(goal, snap ? 1 : 0.12);
       camera.position.copy(target).add(offset);
       camera.lookAt(target);
       sun.position.set(target.x - 20, target.y + 40, target.z + 14);
