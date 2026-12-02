@@ -31,6 +31,17 @@
 - **美术指引**：写代码的提示词要求统一配色、代码绘制的精灵、打击反馈、不用外部素材；可以关闭，用评测对比开关前后的效果。
 - **沙箱失效自动续跑**：生成中容器意外消失（例如 Docker Desktop 重启），换一个新容器从中断的步骤接着做。
 
+## 做大游戏：可证明、能收敛、记得住、看得见
+
+用一个多房间的 3D 动作游戏《蛊途》做标杆，连续迭代了十几版，暴露出来的问题都改成了平台能力：
+
+- **和"直接用 Agent"的对照实验**：同一句需求跑两次，一次走完整平台，一次单 Agent 直接交付。对照组同样经过试玩，并用和平台第一轮完全相同的 Codex 审查做一次只记录的审计，相当于用同一把尺子量。架构讲解页把每一步标在架构图上，说清差别是哪一环拦下的。
+- **接着修 / 接着写**：失败的版本不必从头重来。审查或试玩出错时保留已写好的代码，从审查接着修；写代码超时也先把写了一半的代码存回工作区，下一版从半成品接着写。
+- **审查一定收敛**：大游戏每轮从头审，问题越审越多（7 → 3 → 4）。现在只有第一轮全面审查，之后的复审只看上一轮的问题有没有修好、修复有没有改坏别的地方，其余新发现降为建议（同一个游戏变成 3 → 1 → 1）。
+- **3D 画面**：游戏模板内置 Three.js 体素工具包，以及镜像里的 CC0 3D 模型库（KayKit：9 个带 76–95 个动画的角色、203 个地牢模块，按固定 commit 拉取）。AI 只把用到的模型拷进游戏，游戏照样离线运行。提示词要求每个动作都有对应的动画。无显卡的试玩浏览器会自动降到半分辨率。
+- **评委看到的就是玩家看到的**：截图时临时切回全分辨率；探针可以声明 `scenes`（例如 `combat`、`boss`），让试玩员直达核心玩法再截图。硬性检查会逐个进入这些场景，场景坏了同样会被拦下。
+- **跨版本的需求记录 `GAME.md`**：每一版都在新容器里开始，写代码的 AI 只知道这一版的需求。现在每个游戏仓库里有一份平台维护的 `GAME.md`，记录历次需求、每版试玩验证过的功能和还没处理的审查意见。写代码前先读，审查把删掉以前的功能算作回归，试玩员会抽查以前版本的功能。文件只由平台写，AI 改了会被还原。
+
 ## 工作流程
 
 ```mermaid
@@ -81,14 +92,18 @@ flowchart TB
 | 评测 | 通过平台自己的 REST 接口和事件流跑固定题集；每条结果落盘、可断点续跑；连续两条因同一引擎错误失败就熔断，不白耗额度 |
 | 自检 | 每项独立、5 秒超时，接口不返回 500；从网关容器（沙箱真正的出口）访问模型服务不需要凭证的诊断页，不耗额度，并显示服务看到的出口地区 |
 | 版本回退 | `git reset --hard` 到旧提交、再 `--soft` 回原 HEAD 后提交，得到一个新版本；每版成功时存档构建产物，回退只拷回存档，不用沙箱和模型 |
+| 审查收敛 | 第 0 轮全面审查；复审把上一轮的阻塞问题交给审查者，只有"没修好 / 修复改坏了 / 游戏崩溃或功能缺失"才算阻塞，其余记为建议 |
+| 跨版本记忆 | 进度留在数据库里由状态机管，不进容器；"答应过玩家什么"写进游戏仓库的 `GAME.md`，提交前由后端按数据库重新生成，写代码后如被改动就按 HEAD 还原 |
+| 对照实验 | Run 带 `pipeline` 字段：`SINGLE` 只写一次代码，试玩和审计都只记录不打回，和 `FULL` 用同一套提示词、沙箱和审查标准 |
 
 ## 技术栈
 
 - **后端**：Java 21、Spring Boot 3.5、MyBatis-Plus、H2 + Flyway、JGit、Docker CLI
 - **AI**：Claude Code CLI（写代码）、Codex CLI（审查），都在容器里使用个人订阅
 - **试玩**：Playwright + Chromium、自定义探针协议、pngjs
+- **游戏模板**：Vite、Phaser、Three.js（体素工具包 + 模型工具包）、KayKit CC0 模型库
 - **前端**：Vue 3、TypeScript、Vite（无 UI 组件库，和作品展同一套视觉）
-- **测试**：后端 310+（JUnit 5，含真实 Docker 集成测试和沙箱隔离检查）、前端 100+（Vitest）、出口网关 13、评测指标 7（node:test）
+- **测试**：后端 460+（JUnit 5，含真实 Docker 集成测试和沙箱隔离检查）、前端 130+（Vitest）、出口网关 13、评测指标 7（node:test）
 
 ## 项目结构
 
@@ -132,5 +147,6 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1
 - [方案设计](docs/superpowers/specs/2026-11-08-playforge-design.md)
 - 分阶段实施计划：[P1 编排核心](docs/superpowers/plans/2026-11-08-p1-orchestration-core.md) · [P2 真实引擎 + 沙箱](docs/superpowers/plans/2026-11-09-p2-real-engines-sandbox.md) · [P3 AI 试玩](docs/superpowers/plans/2026-11-10-p3-ai-playtest.md) · [P4 前端](docs/superpowers/plans/2026-11-15-p4-web-frontend.md) · [P5a AI 试玩员](docs/superpowers/plans/2026-11-16-p5a-ai-playtester.md) · [P5b 本地平台改版](docs/superpowers/plans/2026-11-16-p5b-local-platform.md) · [P5c 圈选修改](docs/superpowers/plans/2026-11-16-p5c-markup-edits.md)
 - P8 设计：[自检](docs/superpowers/specs/2026-11-21-p8-2-setup-check.md) · [回到某一版](docs/superpowers/specs/2026-11-22-p8-3-restore.md) · [下载与作品展](docs/superpowers/specs/2026-11-22-p8-4-export.md) · [重试、示例、成本](docs/superpowers/specs/2026-11-22-p8-5-7-retry-examples-cost.md)
+- 之后的设计与记录：[P7 出口白名单](docs/superpowers/specs/2026-11-20-p7-egress-allowlist-design.md) · [P10 对照实验与架构讲解](docs/superpowers/specs/2026-11-23-p10-compare-and-architecture.md) · [标杆游戏](docs/superpowers/specs/2026-11-24-benchmark-roguelike-design.md) · [《蛊途》迭代观察记录](docs/superpowers/specs/2026-11-25-gutu-voxel-design.md)
 - [评测集](eval/README.md)
 - [运行手册与验收记录](docs/runbook.md)
