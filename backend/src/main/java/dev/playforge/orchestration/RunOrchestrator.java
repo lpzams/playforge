@@ -304,8 +304,34 @@ public class RunOrchestrator {
         if (step.getType() != StepType.CODE && step.getType() != StepType.FIX) return;
         try {
             ctx.sandbox().syncOut(ctx.hostDir());
+            protectGameNotes(ctx);
         } catch (RuntimeException e) {
             log.warn("run {}: could not keep the code of the failed {} step: {}", ctx.run().getId(), step.getType(), e.getMessage());
+        }
+    }
+
+    /**
+     * GAME.md is the platform's record, not the agents': an edit the coder made in the sandbox is put back to the
+     * committed version (and the sandbox resynced), so a requirement can't be dropped by deleting its line.
+     */
+    private void protectGameNotes(Ctx ctx) {
+        if (!ctx.git().revertPath(GameNotes.FILE)) return;
+        log.info("run {}: the coder changed {}; reverted", ctx.run().getId(), GameNotes.FILE);
+        events.publish(ctx.run().getId(), RunEventType.LOG, SYSTEM,
+                mapOf("message", "写代码时改动了平台维护的 " + GameNotes.FILE + "，已还原"));
+        ctx.sandbox().syncIn(ctx.hostDir());
+    }
+
+    /**
+     * Rewrites GAME.md from the database just before the commit, so the version's commit carries the record with
+     * this version in it. Best effort: without it the commit still goes ahead.
+     */
+    private void writeGameNotes(Ctx ctx) {
+        try {
+            String notes = GameNotes.build(store.listRuns(ctx.run().getProjectId()), ctx.run(), store::listSteps, json);
+            java.nio.file.Files.writeString(ctx.hostDir().resolve(GameNotes.FILE), notes);
+        } catch (java.io.IOException | RuntimeException e) {
+            log.warn("run {}: could not write {}: {}", ctx.run().getId(), GameNotes.FILE, e.getMessage());
         }
     }
 
@@ -336,6 +362,7 @@ public class RunOrchestrator {
                         : PromptTemplates.code(instruction, artDirection);
                 AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, prompt));
                 ctx.sandbox().syncOut(ctx.hostDir());
+                protectGameNotes(ctx);
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }
             case FIX -> {
@@ -352,6 +379,7 @@ public class RunOrchestrator {
                 }
                 AgentResult r = callEngine(ctx, engines.coder(), AgentRole.CODER, withMarkup(ctx, prompt));
                 ctx.sandbox().syncOut(ctx.hostDir());
+                protectGameNotes(ctx);
                 store.completeStep(step.getId(), null, write(Map.of("finalText", r.finalText())));
             }
             case REVIEW -> {
@@ -377,6 +405,7 @@ public class RunOrchestrator {
             }
             case PLAYTEST -> playtest(ctx, step, history);
             case COMMIT -> {
+                writeGameNotes(ctx);
                 String hash = ctx.git().commitAll("run " + ctx.run().getId() + ": " + firstLine(instruction, 72));
                 store.completeStep(step.getId(), null, write(Map.of("commit", hash)));
             }

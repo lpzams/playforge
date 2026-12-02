@@ -19,6 +19,31 @@ class GitWorkspaceTest {
     Path dir;
 
     @Test
+    void revertPathPutsOneFileBackToHeadOrDeletesIt() throws Exception {
+        try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
+            Files.writeString(dir.resolve("new.md"), "made before any commit");
+            assertThat(ws.revertPath("new.md")).isTrue();
+            assertThat(dir.resolve("new.md")).doesNotExist();
+
+            Files.writeString(dir.resolve("GAME.md"), "第 1 版");
+            Files.writeString(dir.resolve("a.js"), "v1");
+            ws.commitAll("v1");
+            assertThat(ws.revertPath("GAME.md")).isFalse(); // unchanged
+
+            Files.writeString(dir.resolve("GAME.md"), "edited");
+            Files.writeString(dir.resolve("a.js"), "v2");
+            assertThat(ws.revertPath("GAME.md")).isTrue();
+            assertThat(Files.readString(dir.resolve("GAME.md"))).isEqualTo("第 1 版");
+            assertThat(Files.readString(dir.resolve("a.js"))).isEqualTo("v2"); // only that file
+
+            Files.delete(dir.resolve("GAME.md"));
+            assertThat(ws.revertPath("GAME.md")).isTrue();
+            assertThat(Files.readString(dir.resolve("GAME.md"))).isEqualTo("第 1 版");
+            assertThat(ws.revertPath("missing.md")).isFalse();
+        }
+    }
+
+    @Test
     void initAndCommit() throws Exception {
         try (GitWorkspace ws = GitWorkspace.openOrInit(dir)) {
             assertThat(ws.head()).isEmpty();

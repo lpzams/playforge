@@ -21,6 +21,9 @@ public final class PromptTemplates {
               `import * as THREE from 'three'`. src/voxel-kit.js is a ready kit for a 3D voxel look and
               src/model-kit.js loads ready-made animated 3D characters and dungeon pieces (see below).
             - Keep each concern in its own module under src/.
+            - If GAME.md exists, read it first: the platform's record of what every earlier version of this game
+              asked for and what its playtest verified. Keep all of it working unless the new request changes it.
+              Do not edit GAME.md: the platform rewrites it after every version and reverts any change.
             - Do not change vite.config.js: it must keep base: './' (the game is served from a sub-path).
             - Every game MUST call installProbe() from src/probe-sdk.js (window.__GAME_PROBE__, version 1):
               getState() -> { status: 'loading'|'ready'|'playing'|'paused'|'gameover', score: number,
@@ -259,7 +262,9 @@ public final class PromptTemplates {
                 %s
 
                 Check correctness, whether the request is fulfilled, and whether window.__GAME_PROBE__ is implemented
-                and kept in sync with the game state.
+                and kept in sync with the game state. If GAME.md exists, it lists what earlier versions asked for:
+                a change that removes or breaks one of those features without the request asking for it is a
+                regression.
 
                 Reply with ONLY this JSON (no other text):
                 {"issues":[{"severity":"BLOCKER|SUGGESTION","file":"path","line":123,"message":"..."}]}
@@ -343,6 +348,8 @@ public final class PromptTemplates {
                   t.waitFor with generous timeouts over fixed waits; never assert exact timings or positions.
                 - Do not assert on chance: an outcome that only happens if enemies happen to hit an idle player (dying,
                   losing a heart) is not a check of the game. Make it happen with the controls, or leave it out.
+                - If GAME.md exists, it lists what earlier versions of this game asked for and verified. Spend one or
+                  two assertions on an earlier feature this request does not change, to catch a regression.
                 - Write 3 to 8 assertions; write each message as a short sentence in Simplified Chinese that says
                   what should happen (for example "按 → 键后篮子向右移动").
                 - The screenshots are all a judge will see of the game, so spend them on its main content in action:

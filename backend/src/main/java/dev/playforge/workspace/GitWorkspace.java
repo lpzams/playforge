@@ -88,6 +88,31 @@ public final class GitWorkspace implements AutoCloseable {
         }
     }
 
+    /**
+     * Puts one file back to its HEAD version, or deletes it when HEAD doesn't have it (or there is no commit yet).
+     * Returns whether the working tree file changed.
+     */
+    public boolean revertPath(String path) {
+        Repository repo = git.getRepository();
+        Path file = repo.getWorkTree().toPath().resolve(path);
+        try {
+            byte[] committed = null;
+            ObjectId tree = repo.resolve("HEAD^{tree}");
+            if (tree != null) {
+                try (TreeWalk walk = TreeWalk.forPath(repo, path, tree)) {
+                    if (walk != null) committed = repo.open(walk.getObjectId(0)).getBytes();
+                }
+            }
+            byte[] current = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+            if (java.util.Arrays.equals(committed, current)) return false;
+            if (committed == null) Files.deleteIfExists(file);
+            else Files.write(file, committed);
+            return true;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
     /** Unified diff from {@code baseCommit} (null = empty tree) to the working tree, including untracked files. */
     public String diffWorkingTree(String baseCommit) {
         Repository repo = git.getRepository();
